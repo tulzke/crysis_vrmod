@@ -107,10 +107,16 @@ add_executable(CrysisVR WIN32
 target_link_libraries(CrysisVR GameLauncher)
 
 if(BUILD_BITS EQUAL 64)
-  add_custom_command(TARGET CrysisVR POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:CrysisVR> "${PROJECT_SOURCE_DIR}/../../../Bin64")
+  set(CRYSIS_VR_BIN_DIR "${PROJECT_SOURCE_DIR}/../../../Bin64")
 else()
-  add_custom_command(TARGET CrysisVR POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:CrysisVR> "${PROJECT_SOURCE_DIR}/../../../Bin32")
+  set(CRYSIS_VR_BIN_DIR "${PROJECT_SOURCE_DIR}/../../../Bin32")
 endif()
+
+add_custom_command(TARGET CrysisVR POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CRYSIS_VR_BIN_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:CrysisVR>" "${CRYSIS_VR_BIN_DIR}/CrysisVR.exe"
+  VERBATIM
+)
 
 set(CURSORS
 	${PROJECT_SOURCE_DIR}/Resources/CursorAmber.cur

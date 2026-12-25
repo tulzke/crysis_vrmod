@@ -42,6 +42,7 @@ Release64
 x64
 Bin64/VRMod*
 Bin64
+Bin32
 
 Code/Shaders/generated
 
