@@ -474,6 +474,7 @@ struct SCVars
 
 	int vr_controller_smoothing;
 	float vr_controller_smoothing_speed;
+	float vr_binocular_smoothing_ms;
 
 	SCVars()
 	{

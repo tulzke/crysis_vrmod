@@ -853,6 +853,8 @@ bool CSingle::CanFire(bool considerAmmo) const
 {
 	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
 		return false;
+	if (gVR->UsesIndependentPistolGrip(*m_pWeapon) && !gVR->IsPistolEquipped(m_pWeapon->GetEntityId()))
+		return false;
 
 	return !m_reloading && !m_reloadPending && (m_next_shot<=0.0f) && (m_spinUpTime<=0.0f) && (m_overheat<=0.0f) &&
 		!m_pWeapon->IsBusy() && (!considerAmmo || !OutOfAmmo() || !m_fireparams.ammo_type_class || m_fireparams.clip_size == -1);
@@ -2971,11 +2973,17 @@ void CSingle::RecoilImpulse(const Vec3& firingPos, const Vec3& firingDir)
 		{
 			//if (gEnv->pInput)
 			//	gEnv->pInput->ForceFeedbackEvent( SFFOutputEvent(eDI_XI, eFF_Rumble_Basic, 0.05f, 0.0f, max(0.35f, fabsf(m_recoilparams.back_impulse)*2.0f) ));
-			if (m_pWeapon->IsDualWield())
+			const int pistolHand = gVR->UsesIndependentPistolGrip(*m_pWeapon) ? gVR->GetPistolHand(m_pWeapon->GetEntityId()) : -1;
+			if (pistolHand >= 0 || m_pWeapon->IsDualWield())
 			{
-				gXR->GetInput()->SendHapticEvent(m_pWeapon->IsDualWieldMaster() ? RIGHT_HAND : LEFT_HAND, 0.05f, max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
-				gHaptics->TriggerBHapticsEffectForSide(m_pWeapon->IsDualWieldMaster() ? RIGHT_HAND : LEFT_HAND, "shoot_l_vest", "shoot_r_vest", 0.2f * max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
-				bool protubeOffHand = g_pGameCVars->vr_weapon_hand == 1 ? m_pWeapon->IsDualWieldSlave() : m_pWeapon->IsDualWieldMaster();
+				const int side = pistolHand >= 0 ? pistolHand : (m_pWeapon->IsDualWieldMaster() ? 1 : 0);
+				const EVRHand hand = side == 0 ? LEFT_HAND : RIGHT_HAND;
+				gXR->GetInput()->SendHapticEvent(hand, 0.05f, max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
+				if (pistolHand >= 0 && gVR->GetPistolSupportHand() >= 0)
+					gXR->GetInput()->SendHapticEvent(side == 0 ? RIGHT_HAND : LEFT_HAND,
+						0.05f, max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
+				gHaptics->TriggerBHapticsEffectForSide(hand, "shoot_l_vest", "shoot_r_vest", 0.2f * max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
+				bool protubeOffHand = side != g_pGameCVars->vr_weapon_hand;
 				gHaptics->TriggerProtubeEffect(0.3f, 0.f, 0.f, protubeOffHand);
 			}
 			else

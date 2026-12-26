@@ -70,6 +70,7 @@ History:
 
 #include "LCD/LCDWrapper.h"
 #include "VR/OpenXRRuntime.h"
+#include "VR/VRManager.h"
 #include "VR/VRRenderer.h"
 
 static const float NIGHT_VISION_ENERGY = 30.0f;
@@ -5185,14 +5186,25 @@ void CHUD::UpdatePlayerAmmo()
 					int fm = pWeapon->GetCurrentFireMode();
 					if(IFireMode *pFM = pWeapon->GetFireMode(fm))
 					{
-						ammo = pFM->GetAmmoCount();
-						if(IItem *pSlave = pWeapon->GetDualWieldSlave())
+						if (gVR->UsesIndependentPistolGrip(*pWeapon))
 						{
-							if(IWeapon *pSlaveWeapon = pSlave->GetIWeapon())
-								if(IFireMode *pSlaveFM = pSlaveWeapon->GetFireMode(pSlaveWeapon->GetCurrentFireMode()))
-									ammo += pSlaveFM->GetAmmoCount();
+							for (int side = 0; side < 2; ++side)
+								if (CWeapon* pistol = gVR->GetHeldPistol(side))
+									if (IFireMode* fireMode = pistol->GetFireMode(pistol->GetCurrentFireMode()))
+									{
+										ammo += fireMode->GetAmmoCount();
+										clipSize += fireMode->GetClipSize();
+									}
 						}
-						clipSize = pFM->GetClipSize();
+						else
+						{
+							ammo = pFM->GetAmmoCount();
+							clipSize = pFM->GetClipSize();
+							if(IItem *pSlave = pWeapon->GetDualWieldSlave())
+								if(IWeapon *pSlaveWeapon = pSlave->GetIWeapon())
+									if(IFireMode *pSlaveFM = pSlaveWeapon->GetFireMode(pSlaveWeapon->GetCurrentFireMode()))
+										ammo += pSlaveFM->GetAmmoCount();
+						}
 						restAmmo = pPlayer->GetInventory()->GetAmmoCount(pFM->GetAmmoType());
 
 						if(pFM->CanOverheat())

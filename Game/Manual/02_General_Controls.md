@@ -18,7 +18,7 @@ You can also pick up weapons and ammo dropped by your enemies with your off hand
 Bring your off hand close to your head, then press trigger to toggle nightvision.
 
 ## Using the binoculars
-Press and hold your off hand's A/X button to bring up your binoculars. While active, the VR world will stop rendering, and instead the binoculars will be shown attached to your off hand. You can move your hand around and turn physically or with the right thumbstick to look around. Push the right thumbstick up or down to zoom in or out.
+Bring your empty weapon hand close to your head and press the trigger to toggle the binoculars. Look around with your head and push the right thumbstick up or down to zoom in or out.
 
 ## Menu and objectives
 Pressing the off hand's B/Y button brings up the game's menu. If you instead hold the button down, you will see an overview of your current objectives and the map of the island.

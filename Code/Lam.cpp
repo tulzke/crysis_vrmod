@@ -21,6 +21,7 @@ History:
 #include <IMaterialEffects.h>
 
 #include "VR/VRRenderer.h"
+#include "VR/VRManager.h"
 
 #define  CAMERA_DISTANCE_SQR	100
 #define  LASER_UPDATE_TIME		0.1f
@@ -171,6 +172,9 @@ void CLam::ActivateLaser(bool activate, bool aiRequest /* = false */)
 			m_laserHelperFP.replace("_LAM","");
 		}
     AttachLAMLaser(true, tp?eIGS_ThirdPerson:eIGS_FirstPerson);      
+		if (!tp && pParent && gVR->UsesIndependentPistolGrip(*pParent)
+			&& !pParent->IsVRPresentationVisible())
+			SetVRPistolLaserVisible(false);
 	}
 
 	if (m_laserActivated || m_lightActivated)
@@ -248,6 +252,8 @@ void CLam::OnAttach(bool attach)
 		if(pItem->GetOwnerActor() && pItem->GetOwnerActor()->IsPlayer())
 		{
 			ActivateLaser(attach);
+			if (attach && gVR->UsesIndependentPistolGrip(*pItem))
+				OnVRParentVisibilityChanged(pItem->IsVRPresentationVisible());
 			ActivateLight(attach);
 		}
 	}
@@ -259,6 +265,10 @@ void CLam::OnParentSelect(bool select)
   CItem::OnParentSelect(select);
 
 	ActivateLaser(select);
+	if (select)
+		if (CItem* parent = static_cast<CItem*>(m_pItemSystem->GetItem(GetParentId())))
+			if (gVR->UsesIndependentPistolGrip(*parent))
+				OnVRParentVisibilityChanged(parent->IsVRPresentationVisible());
 	ActivateLight(select);
 
   //Track previous state if deselected
@@ -468,6 +478,25 @@ void CLam::DestroyLaserEntity()
 	if (m_pLaserEntityId)
 		gEnv->pEntitySystem->RemoveEntity(m_pLaserEntityId);
 	m_pLaserEntityId = 0;
+	m_dotEffectSlot = -1;
+	m_laserEffectSlot = -1;
+}
+
+void CLam::OnVRParentVisibilityChanged(bool visible)
+{
+	SetVRPistolLaserVisible(visible);
+}
+
+void CLam::SetVRPistolLaserVisible(bool visible)
+{
+	if (!visible)
+	{
+		DestroyLaserEntity();
+		return;
+	}
+
+	if (m_laserActivated && !m_pLaserEntityId)
+		AttachLAMLaser(true, eIGS_FirstPerson);
 }
 
 //--------------------------------------------------------------------------

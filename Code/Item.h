@@ -802,6 +802,9 @@ public:
 	virtual bool CanSelect() const;
 	virtual bool IsSelected() const;
 	virtual void OnParentSelect(bool select) {};
+	bool IsVRPresentationVisible();
+	void OnVREquipmentChanged();
+	virtual void OnVRParentVisibilityChanged(bool visible) {}
 
 	virtual void MountAt(const Vec3 &pos);
 	virtual void MountAtEntity(EntityId entityId, const Vec3 &pos, const Ang3 &angles);

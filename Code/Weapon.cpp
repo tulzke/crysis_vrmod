@@ -45,6 +45,7 @@ History:
 
 #include "Fists.h"
 #include "VR/VRManager.h"
+#include "VR/HandPoses.h"
 #include "VR/VRRenderer.h"
 
 //------------------------------------------------------------------------
@@ -78,7 +79,8 @@ CWeapon::CWeapon()
 	m_raiseProbability(0.0f),
 	m_requestedFire(false),
 	m_nextShotTime(0.0f),
-	m_shootSeqN(1)
+	m_shootSeqN(1),
+	m_gripLocation(IDENTITY)
 {
 	RegisterActions();
 }
@@ -1195,7 +1197,8 @@ void CWeapon::Drop(float impulseScale, bool selectNext, bool byDeath)
 		}
 	}
 
-	if(IsDualWieldMaster() && ((gEnv->bMultiplayer && IsServer()) || (pOwner && pOwner->IsClient())))
+	if(IsDualWieldMaster() && !gVR->UsesIndependentPistolGrip(*this)
+		&& ((gEnv->bMultiplayer && IsServer()) || (pOwner && pOwner->IsClient())))
 	{
 		IEntityClass* pAmmoType = m_fm?m_fm->GetAmmoType():NULL;
 
@@ -3787,7 +3790,8 @@ void CWeapon::CacheRaisePose()
 Matrix34 CWeapon::GetInverseGripTransform()
 {
 	Matrix34 transform = Matrix34(m_gripLocation) * m_gripCorrection;
-	if (g_pGameCVars->vr_weapon_hand == 0)
+	const int pistolHand = gVR->UsesIndependentPistolGrip(*this) ? gVR->GetPistolHand(GetEntityId()) : -1;
+	if (pistolHand < 0 ? g_pGameCVars->vr_weapon_hand == 0 : (pistolHand == 0 && m_stats.hand != eIH_Left))
 	{
 		// need to rotate the pose a bit to better fit for left hand aim
 		transform = transform * Matrix33::CreateRotationY(10.f / 180.f * gf_PI);
@@ -3806,16 +3810,36 @@ void CWeapon::PostProcessArms()
 	if (!skeleton)
 		return;
 
-	Vec3 localOffHandGrabPos = skeleton->GetAbsJointByID(skeleton->GetJointIDByName("hand_L_term")).t;
-	if (g_pGameCVars->vr_weapon_hand == 0)
+	const int pistolHand = gVR->UsesIndependentPistolGrip(*this) ? gVR->GetPistolHand(GetEntityId()) : -1;
+	const bool leftModel = pistolHand >= 0 ? m_stats.hand == eIH_Left : IsDualWieldSlave();
+	const char* supportSlot = pistolHand >= 0 && leftModel ? "hand_R_term" : "hand_L_term";
+	Vec3 localOffHandGrabPos = skeleton->GetAbsJointByID(skeleton->GetJointIDByName(supportSlot)).t;
+	if (pistolHand < 0 && g_pGameCVars->vr_weapon_hand == 0)
 	{
 		// mirror location for left-handed players
 		localOffHandGrabPos.x = -localOffHandGrabPos.x;
 	}
 	m_localOffHandGrabPosition = localOffHandGrabPos;
+	if (pistolHand == 0 && leftModel)
+		if (ISkeletonPose* source = gVR->GetRightPistolSupportPose())
+		{
+			QuatT wrist;
+			GetMirroredPistolSupport(*source, *skeleton, wrist, m_localOffHandGrabPosition);
+		}
 
-	const char* slot = IsDualWieldSlave() ? "hand_L_term" : "hand_R_term";
+	const char* slot = leftModel ? "hand_L_term" : "hand_R_term";
 	m_gripLocation = skeleton->GetAbsJointByID(skeleton->GetJointIDByName(slot));
+
+	if (pistolHand >= 0)
+	{
+		gVR->CalcWeaponArmIK(pistolHand, skeleton, this);
+		const int other = 1 - pistolHand;
+		if (gVR->GetHeldPistol(other))
+			HideArm(other);
+		else
+			gVR->CalcWeaponArmIK(other, skeleton, this);
+		return;
+	}
 
 	// arm IK
 	if (!IsDualWieldMaster())

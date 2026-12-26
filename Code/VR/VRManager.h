@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 
 #include "EVRHand.h"
+#include "VRWeaponEquipment.h"
 #include "HUD/HUD.h"
 
 #undef GetUserName
@@ -71,6 +72,8 @@ public:
 	void UpdateReferenceYaw(float yaw);
 
 	Matrix34 GetEyeTransform(int eye) const;
+	Matrix34 GetBinocularEyeTransform(int eye) const;
+	float GetBinocularZoomScale() const;
 
 	EStance GetPhysicalStance() const;
 
@@ -78,15 +81,21 @@ public:
 	bool RecalibrateView();
 
 	void SetHudInFrontOfPlayer();
-	void SetHudAttachedToHead();
+	void SetHudAttachedToHead(float distance = 2.f);
 	void SetHudAttachedToOffHand();
 	void SetHudAttachedToWeaponHand();
 	void SetVehicleHud();
 
 	void CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weapon);
+	ISkeletonPose* GetRightPistolSupportPose() const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
 	void ResetWeaponGrip();
+	bool UsesIndependentPistolGrip(const CItem& item) const;
+	int GetPistolHand(EntityId itemId) const;
+	bool IsPistolEquipped(EntityId itemId) const;
+	int GetPistolSupportHand() const;
+	CWeapon* GetHeldPistol(int side) const;
 	bool IsMainHandGrippingWeapon() const { return m_grippedWeapon && !m_mainHandReleased; }
 	void TryGrabWeaponWithOffHand();
 	void DetachOffHandFromWeapon();
@@ -134,6 +143,8 @@ private:
 	void UpdateSmoothedPlayerHeight();
 
 	float m_prevViewYaw = 0;
+	Quat m_binocularViewRotation = Quat(IDENTITY);
+	bool m_binocularViewValid = false;
 	mutable float m_updatedViewYaw = 0;
 
 	void InitDevice(IDXGISwapChain* swapchain);
@@ -161,14 +172,22 @@ private:
 	WeaponSlot GetWeaponSlot();
 	WeaponSlot GetWeaponSlot(const CWeapon& weapon) const;
 	void SelectSlotWeapon(CPlayer& player, WeaponSlot slot, bool cycle);
+	bool UpdatePistolGrips(CPlayer& player, const bool (&down)[2], const bool (&pressed)[2]);
+	bool UpdatePistolSupportGrip(CWeapon& pistol, int side, const bool (&down)[2], const bool (&pressed)[2]);
+	void SampleRightPistolSupportPose();
+	void StowPistol(CPlayer* player, int side);
+	void TryGrabWeaponWithOffHand(CWeapon& weapon, int side);
 	Matrix34 GetOffHandWeaponTransform();
 
 	EntityId m_slotPlayer = 0;
 	EntityId m_slotItems[static_cast<int>(WeaponSlot::None)] = {};
 	EntityId m_grippedWeapon = 0;
+	VRWeaponEquipment m_weaponEquipment;
 	EntityId m_offHandWeapon = 0;
 	bool m_mainHandReleased = false;
 	Matrix34 m_offHandToWeapon = Matrix34(IDENTITY);
+	_smart_ptr<ICharacterInstance> m_rightPistolSupportCharacter;
+	bool m_rightPistolSupportReady = false;
 
 	bool IsHandHoldingWeapon(int side) const;
 	void UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& transform, bool useMeshPivot = false);

@@ -109,12 +109,18 @@ bool VRManager::IsHandHoldingWeapon(int side) const
 	CPlayer* player = GetLocalPlayer();
 	if (!player)
 		return false;
+	CWeapon* weapon = player->GetWeapon(player->GetCurrentItemId());
+	if (weapon && UsesIndependentPistolGrip(*weapon))
+	{
+		const CWeapon* pistol = GetHeldPistol(side);
+		return side == GetPistolSupportHand() || (pistol && !IsWeaponHeldOnlyByOffHand(pistol->GetEntityId()));
+	}
+
 	if (side == GetHandSide(WEAPON_HAND))
 		return IsMainHandGrippingWeapon() && m_grippedWeapon == player->GetCurrentItemId();
 
 	if (IsOffHandGrabbingWeapon())
 		return true;
-	CWeapon* weapon = player->GetWeapon(player->GetCurrentItemId());
 	return IsMainHandGrippingWeapon() && weapon && weapon->IsDualWield();
 }
 
@@ -494,7 +500,12 @@ bool VRManager::AttachGrenadeToHand(IStatObj* model)
 {
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
-	if (weapon && weapon->IsDualWieldMaster() && m_grenadeHand == 0)
+	if (weapon && UsesIndependentPistolGrip(*weapon))
+	{
+		const int supportHand = GetPistolSupportHand();
+		weapon = GetHeldPistol(supportHand == 1 - m_grenadeHand ? m_grenadeHand : 1 - m_grenadeHand);
+	}
+	else if (weapon && weapon->IsDualWieldMaster() && m_grenadeHand == 0)
 	{
 		IItem* slave = weapon->GetDualWieldSlave();
 		weapon = slave ? static_cast<CWeapon*>(slave->GetIWeapon()) : nullptr;

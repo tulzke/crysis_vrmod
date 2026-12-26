@@ -907,10 +907,12 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_enable_frustum_tweaks", &vr_enable_frustum_tweaks, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, sets up asymmetric frustum culling for VR");
 	pConsole->Register("vr_controller_smoothing", &vr_controller_smoothing, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Enable controller smoothing");
 	pConsole->Register("vr_controller_smoothing_speed", &vr_controller_smoothing_speed, 50, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controller smoothing speed");
+	pConsole->Register("vr_binocular_smoothing_ms", &vr_binocular_smoothing_ms, 40.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular view smoothing in milliseconds; 0 disables smoothing");
 }
 
 void SCVars::ReleaseVRCVars(IConsole* pConsole)
 {
+	pConsole->UnregisterVariable("vr_binocular_smoothing_ms", true);
 	pConsole->UnregisterVariable("vr_cutscenes_2d", true);
 	pConsole->UnregisterVariable("vr_yaw_deadzone_angle", true);
 	pConsole->UnregisterVariable("vr_shadow_optimization", true);

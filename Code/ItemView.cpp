@@ -19,7 +19,24 @@ History:
 #include <IViewSystem.h>
 
 #include "VR/VRRenderer.h"
+#include "VR/VRManager.h"
 
+
+bool CItem::IsVRPresentationVisible()
+{
+	return IsSelected() && (gVR->IsPistolEquipped(GetEntityId()) || IsModifying());
+}
+
+void CItem::OnVREquipmentChanged()
+{
+	const bool visible = IsVRPresentationVisible();
+	if (m_stats.selected && m_stats.fp && !m_stats.mounted)
+		DrawSlot(eIGS_FirstPerson, visible, true);
+
+	for (TAccessoryMap::const_iterator it = m_accessories.begin(); it != m_accessories.end(); ++it)
+		if (CItem* accessory = static_cast<CItem*>(m_pItemSystem->GetItem(it->second)))
+			accessory->OnVRParentVisibilityChanged(visible);
+}
 
 //------------------------------------------------------------------------
 void CItem::UpdateFPView(float frameTime)
@@ -34,6 +51,31 @@ void CItem::UpdateFPView(float frameTime)
 
 	if (GetGameObject()->GetAspectProfile(eEA_Physics)!=eIPhys_NotPhysicalized)
 		return;
+
+	if (gVR->UsesIndependentPistolGrip(*this))
+	{
+		const int side = gVR->GetPistolHand(GetEntityId());
+		if (side >= 0 && !IsModifying())
+		{
+			const int hand = side == 0 ? eIH_Left : eIH_Right;
+			// The stock left model only has akimbo animations. A lone right pistol uses the single-pistol set.
+			const char* suffix = side == 0 || gVR->GetHeldPistol(1 - side) ? m_params.dual_wield_suffix.c_str() : "";
+			if (m_stats.hand != hand)
+			{
+				SetActionSuffix(suffix);
+				SetHand(hand);
+				AttachArms(true, false);
+			}
+			else if (m_actionSuffix != suffix && !GetIWeapon()->IsReloading())
+			{
+				SetActionSuffix(suffix);
+				PlayAction(m_idleAnimation[eIGS_FirstPerson], 0, true, eIPAF_FirstPerson | eIPAF_Animation | eIPAF_NoBlend);
+			}
+		}
+		const bool visible = IsVRPresentationVisible();
+		if (visible != ((GetEntity()->GetSlotFlags(eIGS_FirstPerson) & ENTITY_SLOT_RENDER) != 0))
+			OnVREquipmentChanged();
+	}
 
 	if (m_camerastats.animating)
 	{

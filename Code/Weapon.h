@@ -188,6 +188,8 @@ public:
 	virtual void MountAtEntity(EntityId entityId, const Vec3 &pos, const Ang3 &angles);
 
 	virtual void Reload(bool force=false);
+	void StartVRPistolFire();
+	void StopVRPistolFire();
 	virtual bool CanReload() const;
 
 	virtual bool OutOfAmmo(bool allFireModes) const;

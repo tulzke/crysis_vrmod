@@ -503,6 +503,7 @@
     <ClCompile Include="VR\VRHaptics.cpp" />
     <ClCompile Include="VR\VRRenderer.cpp" />
     <ClCompile Include="VR\VRManager.cpp" />
+    <ClCompile Include="VR\VRWeaponEquipment.cpp" />
     <ClCompile Include="VR\VRGrenades.cpp" />
     <ClCompile Include="VR\VRRenderUtils.cpp" />
     <ClCompile Include="Weapon.cpp" />
@@ -923,6 +924,7 @@
     <ClInclude Include="VR\VRHaptics.h" />
     <ClInclude Include="VR\VRRenderer.h" />
     <ClInclude Include="VR\VRManager.h" />
+    <ClInclude Include="VR\VRWeaponEquipment.h" />
     <ClInclude Include="VR\VRRenderUtils.h" />
     <ClInclude Include="Weapon.h" />
     <ClInclude Include="WeaponAttachmentManager.h" />

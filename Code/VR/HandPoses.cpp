@@ -143,3 +143,58 @@ bool ApplyVanillaGrenadeGrip(int side, ISkeletonPose* skeleton, ISkeletonPose* g
     }
     return applied;
 }
+
+static Quat ReflectAcrossModelX(const Quat& rotation)
+{
+    return Quat(rotation.w, rotation.v.x, -rotation.v.y, -rotation.v.z);
+}
+
+bool GetMirroredPistolSupport(ISkeletonPose& rightModel, ISkeletonPose& leftModel, QuatT& wrist, Vec3& grabPoint)
+{
+    const int rightGrip = rightModel.GetJointIDByName("hand_R_term");
+    const int leftGrip = leftModel.GetJointIDByName("hand_L_term");
+    const int rightModelSupport = rightModel.GetJointIDByName("hand_L_term");
+    const int leftModelSupport = leftModel.GetJointIDByName("hand_R_term");
+    const int rightModelWrist = rightModel.GetJointIDByName("hand_L");
+    const int leftModelWrist = leftModel.GetJointIDByName("hand_R");
+    if (rightGrip < 0 || leftGrip < 0 || rightModelSupport < 0 || leftModelSupport < 0
+        || rightModelWrist < 0 || leftModelWrist < 0)
+        return false;
+
+    // Keep the stock distance from the firing grip to the supporting hand.
+    Vec3 offset = rightModel.GetAbsJointByID(rightModelSupport).t - rightModel.GetAbsJointByID(rightGrip).t;
+    offset.x = -offset.x;
+    grabPoint = leftModel.GetAbsJointByID(leftGrip).t + offset;
+
+    const Quat sourceRest = rightModel.GetDefaultAbsJointByID(rightModelWrist).q;
+    const Quat targetRest = leftModel.GetDefaultAbsJointByID(leftModelWrist).q;
+    const Quat rotation = rightModel.GetAbsJointByID(rightModelWrist).q * sourceRest.GetInverted();
+    wrist.q = ReflectAcrossModelX(rotation) * targetRest;
+
+    const QuatT handToGrip = leftModel.GetAbsJointByID(leftModelWrist).GetInverted()
+        * leftModel.GetAbsJointByID(leftModelSupport);
+    wrist.t = grabPoint - wrist.q * handToGrip.t;
+    return true;
+}
+
+void ApplyMirroredPistolSupportFingers(ISkeletonPose& rightModel, ISkeletonPose& leftModel)
+{
+    for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
+    {
+        const int from = rightModel.GetJointIDByName(openHandLeft[i].name);
+        const int to = leftModel.GetJointIDByName(openHandRight[i].name);
+        if (from < 0 || to < 0)
+            continue;
+
+        const int sourceParent = rightModel.GetParentIDByID(from);
+        const int targetParent = leftModel.GetParentIDByID(to);
+        const Quat sourceBasis = rightModel.GetDefaultAbsJointByID(sourceParent).q;
+        const Quat targetBasis = leftModel.GetDefaultAbsJointByID(targetParent).q;
+        const Quat sourceRest = rightModel.GetDefaultRelJointByID(from).q;
+        const Quat sourceDelta = rightModel.GetRelJointByID(from).q * sourceRest.GetInverted();
+        const Quat reflected = ReflectAcrossModelX(sourceBasis * sourceDelta * sourceBasis.GetInverted());
+        QuatT pose = leftModel.GetDefaultRelJointByID(to);
+        pose.q = targetBasis.GetInverted() * reflected * targetBasis * pose.q;
+        leftModel.SetPostProcessQuat(to, pose);
+    }
+}

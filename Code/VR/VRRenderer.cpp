@@ -250,7 +250,7 @@ bool VRRenderer::ShouldRenderVR() const
 	{
 		if (CWeapon* weapon = pPlayer->GetWeapon(pPlayer->GetCurrentItemId(false)))
 		{
-			if (weapon->IsZoomed() || weapon->IsZooming())
+			if (!m_binocularsActive && (weapon->IsZoomed() || weapon->IsZooming()))
 				return false;
 		}
 
@@ -260,7 +260,7 @@ bool VRRenderer::ShouldRenderVR() const
 		}
 	}
 
-	return !m_binocularsActive;
+	return true;
 }
 
 VRRenderMode VRRenderer::GetRenderMode() const
@@ -356,7 +356,9 @@ void VRRenderer::DrawCrosshair()
 	if (pPlayer->GetLinkedVehicle() || pPlayer->GetActorStats()->mountedWeaponID)
 		return;
 
-	if (CWeapon *weapon = pPlayer->GetWeapon(pPlayer->GetCurrentItemId(true)))
+	CWeapon* weapon = pPlayer->GetWeapon(pPlayer->GetCurrentItemId(true));
+	const bool independentPistols = weapon && gVR->UsesIndependentPistolGrip(*weapon);
+	if (weapon && !independentPistols)
 	{
 		// don't draw a crosshair if the weapon laser is active
 		if (weapon->IsLamLaserActivated() || weapon->GetEntity()->GetClass() == CItem::sRocketLauncherClass)
@@ -402,24 +404,37 @@ void VRRenderer::DrawCrosshair()
 
 	const int objects = ent_all;
 	const int flags = (geom_colltype_ray << rwi_colltype_bit) | rwi_colltype_any | (10 & rwi_pierceability_mask) | (geom_colltype14 << rwi_colltype_bit);
-	ray_hit hit;
-	if (gEnv->pPhysicalWorld->RayWorldIntersection(crosshairPos, dir*maxDistance, objects, flags, &hit, 1, skipEntities.data(), skipEntities.size()))
-	{
-		crosshairPos = hit.pt;
-	}
-	else
-	{
-		crosshairPos += dir * maxDistance;
-	}
-
 	// for the moment, draw something primitive with the debug tools. Maybe later we can find something more elegant...
 	SAuxGeomRenderFlags geomMode;
 	geomMode.SetDepthTestFlag(e_DepthTestOff);
 	geomMode.SetMode2D3DFlag(e_Mode3D);
 	geomMode.SetDrawInFrontMode(e_DrawInFrontOn);
-	gEnv->pRenderer->GetIRenderAuxGeom()->SetRenderFlags(geomMode);
-	gEnv->pRenderer->GetIRenderAuxGeom()->DrawSphere(crosshairPos, 0.03f, ColorB(240, 240, 240));
-	gEnv->pRenderer->GetIRenderAuxGeom()->Flush();
+
+	auto drawCrosshair = [&](const Vec3& origin, const Vec3& direction)
+	{
+		const Vec3 ray = direction * maxDistance;
+		ray_hit hit;
+		const bool hitSomething = gEnv->pPhysicalWorld->RayWorldIntersection(origin, ray, objects, flags,
+			&hit, 1, skipEntities.data(), skipEntities.size()) != 0;
+		IRenderAuxGeom* render = gEnv->pRenderer->GetIRenderAuxGeom();
+		render->SetRenderFlags(geomMode);
+		render->DrawSphere(hitSomething ? hit.pt : origin + ray, 0.03f, ColorB(240, 240, 240));
+		render->Flush();
+	};
+
+	if (independentPistols)
+	{
+		for (int side = 0; side < 2; ++side)
+			if (CWeapon* pistol = gVR->GetHeldPistol(side))
+				if (!pistol->IsLamLaserActivated())
+				{
+					Vec3 origin, direction;
+					pistol->GetFiringOriginAndDirection(origin, direction);
+					drawCrosshair(origin, direction);
+				}
+	}
+	else
+		drawCrosshair(crosshairPos, dir);
 }
 
 void VRRenderer::UpdateShaderParamsForReflexSight()

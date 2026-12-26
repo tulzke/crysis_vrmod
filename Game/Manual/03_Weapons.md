@@ -3,14 +3,14 @@
 Weapons move with your weapon hand. This is the right hand by default, but you can change it to the left hand in the VR settings menu.
 Press the trigger of your weapon hand to shoot. A short press of the A/X button triggers reload while a long press of the same button will cycle through the available firing modes. You can use this to switch between single and auto fire for rifles, for instance.
 
-If you picked up two pistols, each hand will hold one pistol, and you can control and fire them individually. To switch back to a single pistol, you have to drop one pistol (see below).
+In the campaign, squeeze and hold Grip near your hip with either hand to draw a pistol. If you have two, you can draw one with each hand in either order. Release Grip to stow a pistol held in one hand. Each hand's trigger fires its own pistol, and A/X reloads it. The HUD shows the total rounds loaded in the pistols you are holding and your shared reserve.
 
-*Note*: if the left hand is set as the weapon hand, the player arms will be hidden while holding the weapons. The models and animations are unfortunately not compatible with left-handed mode.
+*Note*: some weapons hide their arms in left-handed mode because their models are right-handed. The SOCOM supports either hand.
 
 ## Switching weapons
 You have three weapon slots. Pistols sit at your hip, standard weapons sit over your shoulders, and explosives share a slot you can reach at your chest or behind your back.
 
-Squeeze and hold Grip with your weapon hand in a slot to draw the last item you chose there. Tap A/X with the weapon hand in that slot to select the next available item. You can also return to the slot with the weapon in hand to cycle again. The slot remembers your selection. Move your hand out of the slot to use A/X for reload and fire mode. Release Grip to stow a weapon held in one hand.
+For standard weapons and explosives, squeeze and hold Grip with your weapon hand in a slot to draw the last item you chose there. Tap A/X with the weapon hand in that slot to select the next available item. You can also return to the slot with the weapon in hand to cycle again. The slot remembers your selection. Move your hand out of the slot to use A/X for reload and fire mode. Release Grip to stow a weapon held in one hand.
 
 ## Dropping weapons
 To drop the weapon you are holding, hold down the right thumbstick/trackpad to bring up the suit menu. Then, while the menu is still open, press your left A/X button to drop the weapon.
@@ -24,7 +24,7 @@ You can optionally enable a "crosshair" in the VR settings. If enabled, a small 
 Weapons will generally be more accurate if you are crouching or lying prone or have activated your suit's strength mode to reduce recoil.
 
 ## Two handed weapon handling
-You can grab weapons with both hands to reduce spread and recoil. Bring your off hand close to the grab point, then press and hold grip on your off hand.
+You can grab weapons with both hands to reduce spread and recoil. Bring your free hand close to the weapon's grab point, then press and hold Grip. You can support a SOCOM held in either hand. With one pistol drawn, Grip at your hip draws the second pistol if you have one.
 
 If you release your off hand, your weapon hand can keep aiming and firing. If you release your weapon hand first, your off hand keeps holding the weapon and firing is disabled. To fire again, bring your weapon hand to the main handle and squeeze Grip. Releasing both hands stows the weapon.
 

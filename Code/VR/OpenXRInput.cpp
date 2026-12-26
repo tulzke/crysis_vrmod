@@ -129,7 +129,7 @@ void OpenXRInput::Shutdown()
 	DestroyAction(m_reload.handle);
 	DestroyAction(m_menu.handle);
 	DestroyAction(m_suitMenu.handle);
-	DestroyAction(m_binoculars.handle);
+	DestroyAction(m_offHandGrenadeType.handle);
 	DestroyAction(m_use.handle);
 	DestroyAction(m_gripUse.handle);
 	DestroyAction(m_nightvision.handle);
@@ -336,7 +336,7 @@ void OpenXRInput::CreateInputActions()
 	CreateBooleanAction(m_ingameSet, m_reload, "reload", "Reload", &g_pGameActions->reload, &g_pGameActions->firemode);
 	CreateBooleanAction(m_ingameSet, m_use, "use", "Use", &g_pGameActions->xi_use);
 	CreateBooleanAction(m_ingameSet, m_gripUse, "grip_use", "Grip/Use", &g_pGameActions->use);
-	CreateBooleanAction(m_ingameSet, m_binoculars, "binoculars", "Binoculars", &g_pGameActions->xi_binoculars);
+	CreateBooleanAction(m_ingameSet, m_offHandGrenadeType, "offhand_grenade_type", "Off-hand reload or grenade type", nullptr);
 	CreateBooleanAction(m_ingameSet, m_nightvision, "nightvision", "Nightvision", &g_pGameActions->hud_night_vision);
 	CreateBooleanAction(m_ingameSet, m_melee, "melee", "Melee Attack", &g_pGameActions->special);
 	CreateBooleanAction(m_ingameSet, m_grenades, "grenades", "Switch and throw grenades", &g_pGameActions->handgrenade, &g_pGameActions->grenade);
@@ -427,7 +427,7 @@ void OpenXRInput::SuggestBindings()
 	touch.AddBinding(m_suitMenu.handle, "/user/hand/<!movement>/input/thumbstick/click");
 	touch.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 	touch.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/value");
-	touch.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
+	touch.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 	touch.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
 	touch.AddBinding(m_menuClick.handle, "/user/hand/<weapon>/input/trigger/value");
 	touch.AddBinding(m_menuClick.handle, "/user/hand/<weapon>/input/a/click");
@@ -466,7 +466,7 @@ void OpenXRInput::SuggestBindings()
 	knuckles.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
 	knuckles.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 	knuckles.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
-	knuckles.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
+	knuckles.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 	knuckles.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
 	knuckles.AddBinding(m_melee.handle, "/user/hand/<weapon>/input/thumbstick/click");
 	knuckles.AddBinding(m_menuClick.handle, "/user/hand/<weapon>/input/trigger/value");
@@ -506,7 +506,7 @@ void OpenXRInput::SuggestBindings()
 		frame.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
 		frame.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 		frame.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
-		frame.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
+		frame.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 		frame.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
 		frame.AddBinding(m_melee.handle, "/user/hand/<weapon>/input/thumbstick/click");
 		frame.AddBinding(m_menuClick.handle, "/user/hand/<weapon>/input/trigger/value");
@@ -571,7 +571,8 @@ void OpenXRInput::UpdateMeleeAttacks()
 {
 	CPlayer* player = gVR->GetLocalPlayer();
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
-	if (!weapon || !weapon->CanMeleeAttack() || gVR->IsOffHandGrabbingWeapon())
+	if (!weapon || !weapon->CanMeleeAttack() || gVR->IsOffHandGrabbingWeapon()
+		|| gVR->UsesIndependentPistolGrip(*weapon))
 		return;
 
 	Vec3 hmdForward = gXR->GetHmdTransform().GetColumn(1);
@@ -647,19 +648,47 @@ void OpenXRInput::UpdateIngameActions()
 	UpdateBooleanAction(m_menu);
 	UpdateBooleanAction(m_suitMenu);
 	bool offHandOnly = player && gVR->IsWeaponHeldOnlyByOffHand(player->GetCurrentItemId());
-	if (!UpdateGrenadeTypeButton(m_reload, main, grenadeOccupied[main]) && !offHandOnly)
+	CWeapon* const mainPistol = gVR->GetHeldPistol(main);
+	CWeapon* const offPistol = gVR->GetHeldPistol(off);
+	if (!UpdateGrenadeTypeButton(m_reload, main, grenadeOccupied[main]) && !offHandOnly && !mainPistol)
 		UpdateBooleanAction(m_reload, gVR->CanCycleWeaponSlot());
-	UpdatePrimaryFire(!offHandOnly && !grenadeOccupied[main]);
-	if (!grenadeOccupied[off])
+	UpdateGrenadeTypeButton(m_offHandGrenadeType, off, grenadeOccupied[off]);
+	UpdatePistolInput(main, mainPistol, m_reload);
+	UpdatePistolInput(off, offPistol, m_offHandGrenadeType);
+	const XrActionStateBoolean mainTrigger = ReadBooleanAction(m_primaryFire);
+	CWeapon* currentWeapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
+	IEntityClass* currentClass = currentWeapon ? currentWeapon->GetEntity()->GetClass() : nullptr;
+	const int pistolSupportHand = gVR->GetPistolSupportHand();
+	bool mainHandEmpty = player && !mainPistol && pistolSupportHand != main
+		&& !gVR->IsMainHandGrippingWeapon() && !grenadeOccupied[main]
+		&& (!player->GetCurrentItemId() || offHandOnly || currentClass == CItem::sFistsClass
+			|| currentClass == CItem::sOffHandClass || currentClass == CItem::sBinocularsClass);
+	const SPlayerStats* stats = player ? static_cast<const SPlayerStats*>(player->GetActorStats()) : nullptr;
+	bool canUseNearHead = player && stats && player->IsClient() && player->GetHealth() > 0
+		&& !player->GetSpectatorMode() && !player->GetLinkedVehicle() && !stats->mountedWeaponID
+		&& !stats->isFrozen.Value() && !stats->isOnLadder && !stats->isStandingUp
+		&& player->GetGameObject()->GetAspectProfile(eEA_Physics) != eAP_Sleep;
+	if (canUseNearHead && mainHandEmpty && !m_primaryFireActive && mainTrigger.isActive
+		&& mainTrigger.changedSinceLastSync && mainTrigger.currentState
+		&& HasControllerPose(main) && gVR->IsHandNearHead(WEAPON_HAND))
+	{
+		m_binocularTriggerCaptured = true;
+		ReleasePrimaryFire();
+		if (IPlayerInput* input = player->GetPlayerInput())
+			input->OnAction(g_pGameActions->xi_binoculars,
+				gVRRenderer->AreBinocularsActive() ? eAAM_OnRelease : eAAM_OnPress, 1.f);
+	}
+	if (!mainTrigger.isActive || !mainTrigger.currentState)
+		m_binocularTriggerCaptured = false;
+	UpdatePrimaryFire(!mainPistol && !offPistol && !offHandOnly && !grenadeOccupied[main] && !m_binocularTriggerCaptured);
+	if (!offPistol && pistolSupportHand != off && !grenadeOccupied[off])
 	{
 		UpdateBooleanAction(m_use);
 		if (!gVR->IsOffHandGrabbingWeapon())
 			UpdateBooleanAction(m_gripUse);
 	}
-	if (!UpdateGrenadeTypeButton(m_binoculars, off, grenadeOccupied[off]))
-		UpdateBooleanAction(m_binoculars);
 	UpdateBooleanAction(m_nightvision);
-	if (!offHandOnly && !grenadeOccupied[main])
+	if (!mainPistol && !offPistol && !offHandOnly && !grenadeOccupied[main])
 		UpdateBooleanAction(m_melee);
 	if (gEnv->bMultiplayer)
 		UpdateBooleanAction(m_grenades);
@@ -896,6 +925,7 @@ void OpenXRInput::PauseWeaponInput()
 	m_reload.longPressActive = false;
 	for (int side = 0; side < 2; ++side)
 	{
+		ReleasePistolTrigger(side);
 		m_gripReleasedWhilePaused[side] |= !m_gripDown[side];
 		m_grenadeTypePressedAt[side] = -1.f;
 	}
@@ -919,6 +949,53 @@ void OpenXRInput::ReleasePrimaryFire()
 		if (input)
 			input->OnAction(g_pGameActions->attack1, eAAM_OnRelease, 0.f);
 		m_primaryFireActive = false;
+	}
+}
+
+void OpenXRInput::ReleasePistolTrigger(int side)
+{
+	m_pistolTriggerReady[side] = false;
+	if (m_pistolFiring[side])
+	{
+		CWeapon* pistol = gVR->GetHeldPistol(side);
+		if (pistol && pistol->GetEntityId() == m_pistolFiring[side]
+			&& !gVR->IsWeaponHeldOnlyByOffHand(pistol->GetEntityId()))
+			pistol->StopVRPistolFire();
+		m_pistolFiring[side] = 0;
+	}
+}
+
+void OpenXRInput::UpdatePistolInput(int side, CWeapon* pistol, BooleanAction& reload)
+{
+	if (!pistol || !HasControllerPose(side) || pistol->IsModifying()
+		|| gVR->IsWeaponHeldOnlyByOffHand(pistol->GetEntityId()))
+	{
+		ReleasePistolTrigger(side);
+		return;
+	}
+
+	// A/X belongs to the held item. A press begun before drawing cannot reload it.
+	reload.timePressed = -1.f;
+	reload.longPressActive = false;
+	const XrActionStateBoolean reloadState = ReadBooleanAction(reload);
+	if (!m_grenadeTypeButtonCaptured[side] && reloadState.isActive && reloadState.changedSinceLastSync && reloadState.currentState
+		&& !pistol->IsBusy() && pistol->CanReload())
+	{
+		if (pistol->IsWeaponRaised())
+			pistol->RaiseWeapon(false);
+		pistol->Reload();
+	}
+
+	if (!m_triggerDown[side])
+	{
+		ReleasePistolTrigger(side);
+		m_pistolTriggerReady[side] = true;
+	}
+	else if (m_pistolTriggerReady[side])
+	{
+		m_pistolTriggerReady[side] = false;
+		m_pistolFiring[side] = pistol->GetEntityId();
+		pistol->StartVRPistolFire();
 	}
 }
 

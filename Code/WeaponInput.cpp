@@ -20,6 +20,7 @@ History:
 
 #include "OffHand.h"
 #include "IPlayerInput.h"
+#include "VR/VRManager.h"
  
 
 //===========AUX FUNCTIONS====================
@@ -159,6 +160,9 @@ bool CWeapon::PreActionAttack(bool startFire)
 //--------------------------------------------------------------------
 bool CWeapon::OnActionAttack(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
+	if (gVR->UsesIndependentPistolGrip(*this))
+		return true;
+
 	if(!m_modifying)
 	{
 		if(IsTwoHand())
@@ -237,6 +241,22 @@ bool CWeapon::OnActionAttack(EntityId actorId, const ActionId& actionId, int act
 	return true;
 }
 
+void CWeapon::StartVRPistolFire()
+{
+	if (IsModifying() || IsWeaponRaised() || IsWeaponLowered() || !IsSelected())
+		return;
+
+	PreActionAttack(true);
+	StartFire();
+}
+
+void CWeapon::StopVRPistolFire()
+{
+	PreActionAttack(false);
+	if (m_fm)
+		m_fm->StopFire();
+}
+
 bool CWeapon::OnActionAttack2(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
 	if (IsDualWieldMaster())
@@ -253,6 +273,9 @@ bool CWeapon::OnActionAttack2(EntityId actorId, const ActionId& actionId, int ac
 //---------------------------------------------------------
 bool CWeapon::OnActionReload(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
+	if (gVR->UsesIndependentPistolGrip(*this))
+		return true;
+
 	if(activationMode=eAAM_OnPress)
 	{
 		COffHand * offHandWeapon = NULL;

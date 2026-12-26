@@ -255,6 +255,8 @@ void VRGui::DrawSettingsMenu()
 
 	if (ImGui::CollapsingHeader("Comfort"))
 	{
+		ImGui::SliderFloat("Binocular view smoothing", &g_pGameCVars->vr_binocular_smoothing_ms, 0.f, 200.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Base smoothing time, multiplied by binocular magnification. Higher values add more delay; 0 disables smoothing.");
 		bool seatedMode = g_pGameCVars->vr_seated_mode;
 		ImGui::Checkbox("Seated Mode", &seatedMode);
 		g_pGameCVars->vr_seated_mode = seatedMode;

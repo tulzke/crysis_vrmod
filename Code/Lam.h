@@ -155,6 +155,8 @@ public:
 	virtual void Reset();
 	virtual void PostUpdate(float frameTime);
 	virtual void ActivateLaser(bool activate, bool aiRequest = false);
+	void SetVRPistolLaserVisible(bool visible);
+	virtual void OnVRParentVisibilityChanged(bool visible);
 	virtual void ActivateLight(bool activate, bool aiRequest = false);
 	virtual void OnAttach(bool attach);
   virtual void OnSelect(bool select);

@@ -4,6 +4,8 @@
 #include "EVRHand.h"
 #include "IActionMapManager.h"
 
+class CWeapon;
+
 class OpenXRInput
 {
 public:
@@ -64,7 +66,7 @@ private:
 	BooleanAction m_reload;
 	BooleanAction m_menu;
 	BooleanAction m_suitMenu;
-	BooleanAction m_binoculars;
+	BooleanAction m_offHandGrenadeType;
 	BooleanAction m_use;
 	BooleanAction m_gripUse;
 	BooleanAction m_nightvision;
@@ -95,7 +97,10 @@ private:
 	bool m_weaponInputActive = false;
 	bool m_primaryFireActive = false;
 	bool m_primaryFireReady = false;
+	bool m_pistolTriggerReady[2] = {};
+	EntityId m_pistolFiring[2] = {};
 	bool m_triggerDown[2] = {};
+	bool m_binocularTriggerCaptured = false;
 	bool m_grenadeTypeButtonCaptured[2] = {};
 	float m_grenadeTypePressedAt[2] = { -1.f, -1.f };
 
@@ -128,6 +133,8 @@ private:
 	void UpdateGripAmount();
 	void PauseWeaponInput();
 	void UpdatePrimaryFire(bool enabled);
+	void UpdatePistolInput(int side, CWeapon* pistol, BooleanAction& reload);
+	void ReleasePistolTrigger(int side);
 	bool UpdateGrenadeTypeButton(BooleanAction& action, int side, bool occupied);
 	void ReleasePrimaryFire();
 	void UpdateWeaponScopes();

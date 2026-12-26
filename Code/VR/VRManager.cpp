@@ -92,6 +92,8 @@ void VRManager::Shutdown()
 {
 	CryLogAlways("Shutting down VRManager...");
 	m_grenadeGripCharacter = nullptr;
+	m_rightPistolSupportCharacter = nullptr;
+	m_rightPistolSupportReady = false;
 
 	gVRRenderUtils->Shutdown();
 
@@ -129,6 +131,21 @@ void VRManager::AwaitFrame()
 		return;
 
 	gXR->AwaitFrame();
+	if (gVRRenderer->AreBinocularsActive() && gXR->ArePosesValid())
+	{
+		Quat headRotation = Quat::CreateSlerp(Quat(GetEyeTransform(0)), Quat(GetEyeTransform(1)), 0.5f);
+		float smoothingMs = max(0.f, g_pGameCVars->vr_binocular_smoothing_ms) / GetBinocularZoomScale();
+		if (!m_binocularViewValid || smoothingMs <= 0.f)
+			m_binocularViewRotation = headRotation;
+		else
+		{
+			float blend = 1.f - expf(-gEnv->pTimer->GetRealFrameTime() * 1000.f / smoothingMs);
+			m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, headRotation, blend);
+		}
+		m_binocularViewValid = true;
+	}
+	else
+		m_binocularViewValid = false;
 	m_prevViewYaw = m_updatedViewYaw;
 }
 
@@ -327,7 +344,7 @@ void VRManager::ModifyViewCamera(int eye, CCamera& cam)
 
 	Matrix34 viewMat = GetBaseVRTransform(true);
 
-	Matrix34 eyeMat = GetEyeTransform(eye);
+	Matrix34 eyeMat = gVRRenderer->AreBinocularsActive() ? GetBinocularEyeTransform(eye) : GetEyeTransform(eye);
 	Vec3 eyePos = eyeMat.GetTranslation();
 	eyeMat.SetTranslation(eyePos);
 	viewMat = viewMat * eyeMat;
@@ -339,6 +356,15 @@ void VRManager::ModifyViewCamera(int eye, CCamera& cam)
 	float tanl, tanr, tant, tanb;
 	gXR->GetFov(eye, tanl, tanr, tant, tanb);
 	float verticalFov = max(fabsf(tant), fabsf(tanb));
+	if (gVRRenderer->AreBinocularsActive())
+	{
+		float zoomScale = GetBinocularZoomScale();
+		verticalFov *= zoomScale;
+		tanl *= zoomScale;
+		tanr *= zoomScale;
+		tant *= zoomScale;
+		tanb *= zoomScale;
+	}
 	float vertFov = atanf(verticalFov) * 2;
 	Vec2i renderSize = GetRenderSize();
 	cam.SetFrustum(renderSize.x, renderSize.y, vertFov, cam.GetNearPlane(), cam.GetFarPlane());
@@ -361,16 +387,10 @@ void VRManager::ModifyViewCameraFor3DCinema(int eye, CCamera& cam)
 
 void VRManager::ModifyViewForBinoculars(SViewParams& view)
 {
-	float vr_binocular_size = 0.8f;
-	bool leftHanded = g_pGameCVars->vr_weapon_hand == 0;
-
-	Matrix34 controllerTransform = GetWorldControllerTransform(GetHandSide(OFF_HAND));
-	Vec3 forward = controllerTransform.GetColumn1();
-	controllerTransform.SetTranslation(controllerTransform.GetTranslation() + 0.5f * forward);
-	controllerTransform = controllerTransform * Matrix34::CreateTranslationMat(Vec3((leftHanded ? 1 : -1) * vr_binocular_size / 2, 0, vr_binocular_size / 2));
-
-	view.rotation = GetQuatFromMat33((Matrix33)controllerTransform);
-	view.position = controllerTransform.GetTranslation();
+	Matrix34 head = GetBaseVRTransform(true) * GetBinocularEyeTransform(0);
+	Matrix34 rightEye = GetBaseVRTransform(true) * GetBinocularEyeTransform(1);
+	view.rotation = Quat::CreateSlerp(Quat(head), Quat(rightEye), 0.5f);
+	view.position = (head.GetTranslation() + rightEye.GetTranslation()) * 0.5f;
 }
 
 void VRManager::ModifyCameraFor2D(CCamera& cam)
@@ -431,6 +451,21 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 		weaponHand = 1;
 	if (weapon->IsDualWieldSlave())
 		weaponHand = 0;
+	if (UsesIndependentPistolGrip(*weapon))
+	{
+		weaponHand = GetPistolHand(weapon->GetEntityId());
+		if (weaponHand < 0)
+		{
+			// The engine still reads the primary pose when only the paired pistol is drawn.
+			CWeapon* held = slave ? nullptr : GetHeldPistol(0);
+			if (!held && !slave)
+				held = GetHeldPistol(1);
+			if (!held)
+				return;
+			weapon = held;
+			weaponHand = GetPistolHand(held->GetEntityId());
+		}
+	}
 
 	Matrix34 adjustedControllerTransform = GetWorldControllerWeaponTransform(weaponHand);
 	if (IsWeaponHeldOnlyByOffHand(weapon->GetEntityId()))
@@ -723,6 +758,33 @@ Matrix34 VRManager::GetEyeTransform(int eye) const
 	return Matrix34::CreateRotationXYZ(angles, position);
 }
 
+Matrix34 VRManager::GetBinocularEyeTransform(int eye) const
+{
+	Matrix34 left = GetEyeTransform(0);
+	Matrix34 right = GetEyeTransform(1);
+	Matrix34 result = eye == 0 ? left : right;
+	Vec3 center = (left.GetTranslation() + right.GetTranslation()) * 0.5f;
+	Quat headRotation = Quat::CreateSlerp(Quat(left), Quat(right), 0.5f);
+	Quat rotationOffset(IDENTITY);
+	if (m_binocularViewValid && g_pGameCVars->vr_binocular_smoothing_ms > 0.f)
+		rotationOffset = m_binocularViewRotation * headRotation.GetInverted();
+
+	// Scale the stereo baseline with the projection so that magnification
+	// preserves the approximate apparent depth of objects.
+	float zoomScale = GetBinocularZoomScale();
+	Quat eyeRotation = Quat::CreateSlerp(headRotation, Quat(result), zoomScale);
+	Vec3 position = center + rotationOffset * ((result.GetTranslation() - center) * zoomScale);
+	return Matrix34::Create(Vec3(1.f, 1.f, 1.f), rotationOffset * eyeRotation, position);
+}
+
+float VRManager::GetBinocularZoomScale() const
+{
+	CPlayer* player = GetLocalPlayer();
+	if (player && player->GetActorParams())
+		return clamp_tpl(player->GetActorParams()->viewFoVScale, 0.01f, 1.f);
+	return 1.f;
+}
+
 EStance VRManager::GetPhysicalStance() const
 {
 	CPlayer *pPlayer = GetLocalPlayer();
@@ -760,6 +822,9 @@ void VRManager::Update()
 		RecalibrateView();
 	}
 
+	if (!m_rightPistolSupportReady && GetHeldPistol(0) && !GetHeldPistol(1))
+		SampleRightPistolSupportPose();
+
 	bool showHudFixed= g_pGame->GetHUD() && g_pGame->GetHUD()->ShouldDisplayHUDFixed();
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
@@ -769,7 +834,7 @@ void VRManager::Update()
 		if (g_pGame->GetIGameFramework()->GetIViewSystem()->IsPlayingCutScene())
 			SetHudInFrontOfPlayer();
 		else
-			SetHudAttachedToOffHand();
+			SetHudAttachedToHead(20.f);
 	}
 	else if (isWeaponZoom)
 		SetHudInFrontOfPlayer();
@@ -828,7 +893,7 @@ void VRManager::SetHudInFrontOfPlayer()
 	gXR->SetHudSize(4.f, 4.f * renderSize.y / renderSize.x);
 }
 
-void VRManager::SetHudAttachedToHead()
+void VRManager::SetHudAttachedToHead(float distance)
 {
 	m_fixedPositionInitialized = false;
 
@@ -838,11 +903,11 @@ void VRManager::SetHudAttachedToHead()
 	angles.SetAnglesXYZ((Matrix33)hudTransform);
 	hudTransform.SetRotationXYZ(angles, pos);
 	Vec3 forward = hudTransform.GetColumn1();
-	hudTransform.SetTranslation(hudTransform.GetTranslation() + 2 * forward);
+	hudTransform.SetTranslation(hudTransform.GetTranslation() + distance * forward);
 	gXR->SetHudPose(CrysisToOpenXR(hudTransform));
 
 	Vec2i renderSize = GetRenderSize();
-	gXR->SetHudSize(2.f, 2.f * renderSize.y / renderSize.x);
+	gXR->SetHudSize(distance, distance * renderSize.y / renderSize.x);
 }
 
 void VRManager::SetHudAttachedToOffHand()
@@ -967,6 +1032,42 @@ void TwoBoneIKSolve(QuatT& a, QuatT& b, QuatT& c, const Vec3& t)
 	b.q = b.q * r1;
 }
 
+void VRManager::SampleRightPistolSupportPose()
+{
+	if (!m_rightPistolSupportCharacter)
+		m_rightPistolSupportCharacter = gEnv->pCharacterManager->CreateInstance("objects/weapons/us/socom/socom_right_fp.chr");
+	if (!m_rightPistolSupportCharacter)
+		return;
+
+	const char* idle = "idle_right_01";
+	IAnimationSet* animations = m_rightPistolSupportCharacter->GetIAnimationSet();
+	ISkeletonAnim* animation = m_rightPistolSupportCharacter->GetISkeletonAnim();
+	ISkeletonPose* pose = m_rightPistolSupportCharacter->GetISkeletonPose();
+	const int id = animations ? animations->GetAnimIDByName(idle) : -1;
+	if (!animation || !pose || id < 0)
+		return;
+
+	if (animation->GetNumAnimsInFIFO(0) == 0)
+	{
+		CryCharAnimationParams params(0, CA_MANUAL_UPDATE | CA_FORCE_SKELETON_UPDATE);
+		params.m_fTransTime = 0.f;
+		if (!animation->StartAnimation(idle, nullptr, nullptr, nullptr, params) || animation->GetNumAnimsInFIFO(0) == 0)
+			return;
+	}
+	const bool loaded = (animations->GetAnimationFlags(id) & CA_ASSET_LOADED) != 0;
+	animation->GetAnimFromFIFO(0, 0).m_fAnimTime = 0.5f;
+	const QuatT location(IDENTITY);
+	pose->SetForceSkeletonUpdate(7);
+	m_rightPistolSupportCharacter->SkeletonPreProcess(location, location, gVRRenderer->GetCurrentViewCamera(), 0x55);
+	m_rightPistolSupportCharacter->SkeletonPostProcess(location, location, nullptr, 0.f, 0x55);
+	m_rightPistolSupportReady = loaded;
+}
+
+ISkeletonPose* VRManager::GetRightPistolSupportPose() const
+{
+	return m_rightPistolSupportReady ? m_rightPistolSupportCharacter->GetISkeletonPose() : nullptr;
+}
+
 void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weapon)
 {
 	// the way this works is that the weapon and thus the hands are already positioned as intended
@@ -987,7 +1088,13 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	bool offHandFollowsGun = m_offHandWeapon == weapon->GetEntityId() || weapon->IsDualWield() || weapon->IsMounted();
 	bool isFists = weapon->GetEntity()->GetClass() == CItem::sFistsClass;
 	bool isOffHandClass = weapon->GetEntity()->GetClass() == CItem::sOffHandClass;
-	bool handDetached = IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
+	const int pistolHand = UsesIndependentPistolGrip(*weapon) ? GetPistolHand(weapon->GetEntityId()) : -1;
+	if (pistolHand >= 0)
+	{
+		isMainHand = side == pistolHand;
+		offHandFollowsGun = m_offHandWeapon == weapon->GetEntityId();
+	}
+	const bool handDetached = IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
 	if (handDetached || isOffHandClass)
 	{
 		// hand is detached from weapon, so position it towards the controller, instead
@@ -995,6 +1102,19 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		target = weapon->CalcHandFromControllerInWeapon(side);
 		Quat rotDiff = target.q * origHandRot.GetInverted();
 		shoulderJoint.q = rotDiff * shoulderJoint.q;
+	}
+	else if (pistolHand == 0 && side == 1 && weapon->GetStats().hand == CItem::eIH_Left && !weapon->IsReloading())
+	{
+		if (ISkeletonPose* source = GetRightPistolSupportPose())
+		{
+			const Quat originalRotation = target.q;
+			Vec3 grabPoint;
+			if (GetMirroredPistolSupport(*source, *skeleton, target, grabPoint))
+			{
+				shoulderJoint.q = target.q * originalRotation.GetInverted() * shoulderJoint.q;
+				ApplyMirroredPistolSupportFingers(*source, *skeleton);
+			}
+		}
 	}
 
 	// if actual hand is too far from the estimated shoulder position, we need to move the whole arm forward
@@ -1032,7 +1152,7 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 
 	if ((handDetached || isFists || isOffHandClass) && (side != 0 || !isOffHandClass))
 	{
-		float grip = isFists ? GetFistGripAmount(side) : gXR->GetInput()->GetGripAmount(side);
+		const float grip = isFists ? GetFistGripAmount(side) : gXR->GetInput()->GetGripAmount(side);
 		ApplyHandPose(side, skeleton, grip);
 	}
 }
@@ -1088,7 +1208,7 @@ void VRManager::SelectSlotWeapon(CPlayer& player, WeaponSlot slot, bool cycle)
 		if (cycle && itemId == remembered)
 			return;
 		CWeapon* weapon = player.GetWeapon(itemId);
-		if (!weapon || !weapon->CanSelect() || weapon->IsMounted() || weapon->IsDualWieldSlave()
+		if (!weapon || !weapon->CanSelect() || weapon->IsMounted() || weapon->IsDualWieldSlave() || UsesIndependentPistolGrip(*weapon)
 			|| weapon->GetEntity()->GetClass() == CItem::sDetonatorClass || GetWeaponSlot(*weapon) != slot)
 			continue;
 
@@ -1107,6 +1227,10 @@ void VRManager::SelectSlotWeapon(CPlayer& player, WeaponSlot slot, bool cycle)
 
 void VRManager::SerializeWeaponSlots(TSerialize ser, EntityId playerId)
 {
+	if (ser.IsReading())
+	{
+		ResetWeaponGrip();
+	}
 	if (ser.IsReading() || m_slotPlayer != playerId)
 		std::fill(std::begin(m_slotItems), std::end(m_slotItems), EntityId(0));
 	m_slotPlayer = playerId;
@@ -1145,7 +1269,8 @@ float VRManager::GetFistGripAmount(int side)
 
 Matrix34 VRManager::GetOffHandWeaponTransform()
 {
-	return GetWorldControllerWeaponTransform(GetHandSide(OFF_HAND)) * m_offHandToWeapon;
+	const int pistolSupportHand = GetPistolSupportHand();
+	return GetWorldControllerWeaponTransform(pistolSupportHand >= 0 ? pistolSupportHand : GetHandSide(OFF_HAND)) * m_offHandToWeapon;
 }
 
 static void SetTwoHandStability(CWeapon& weapon, bool enabled)
@@ -1165,6 +1290,141 @@ static void SetTwoHandStability(CWeapon& weapon, bool enabled)
 	}
 }
 
+bool VRManager::UsesIndependentPistolGrip(const CItem& item) const
+{
+	const CActor* owner = item.GetOwnerActor();
+	return !gEnv->bMultiplayer && item.GetEntity()->GetClass() == CItem::sSOCOMClass
+		&& owner && owner->IsClient();
+}
+
+int VRManager::GetPistolHand(EntityId itemId) const
+{
+	return m_weaponEquipment.GetHand(GetLocalPlayer(), itemId);
+}
+
+bool VRManager::IsPistolEquipped(EntityId itemId) const
+{
+	return m_weaponEquipment.IsEquipped(GetLocalPlayer(), itemId);
+}
+
+int VRManager::GetPistolSupportHand() const
+{
+	const int pistolHand = GetPistolHand(m_offHandWeapon);
+	return pistolHand >= 0 ? 1 - pistolHand : -1;
+}
+
+CWeapon* VRManager::GetHeldPistol(int side) const
+{
+	return m_weaponEquipment.GetHeldWeapon(GetLocalPlayer(), side);
+}
+
+void VRManager::StowPistol(CPlayer* player, int side)
+{
+	const EntityId itemId = m_weaponEquipment.GetWeapon(side);
+	if (itemId && itemId == m_offHandWeapon)
+		DetachOffHandFromWeapon();
+	CWeapon* weapon = player && itemId ? player->GetWeapon(itemId) : nullptr;
+	if (weapon && weapon->GetOwnerId() != player->GetEntityId())
+		weapon = nullptr;
+	m_weaponEquipment.Unequip(side, weapon);
+	if (weapon && weapon->GetOwnerId() == player->GetEntityId())
+		weapon->StopVRPistolFire();
+}
+
+bool VRManager::UpdatePistolSupportGrip(CWeapon& pistol, int side, const bool (&down)[2], const bool (&pressed)[2])
+{
+	if (pistol.GetEntityId() != m_offHandWeapon)
+		return down[side];
+
+	const int supportHand = 1 - side;
+	if (!down[supportHand])
+	{
+		const bool primaryStillHolding = down[side] && !m_mainHandReleased;
+		DetachOffHandFromWeapon();
+		return primaryStillHolding;
+	}
+
+	if (!down[side] && !m_mainHandReleased)
+	{
+		const Matrix34 supportGrip = GetWorldControllerWeaponTransform(supportHand);
+		m_offHandToWeapon = supportGrip.GetInvertedFast() * pistol.GetEntity()->GetWorldTM();
+		m_offHandToWeapon.SetTranslation(-m_offHandToWeapon.TransformVector(pistol.GetLocalOffHandGrabPosition()));
+		m_mainHandReleased = true;
+		pistol.StopVRPistolFire();
+		SetTwoHandStability(pistol, false);
+	}
+	else if (m_mainHandReleased && pressed[side])
+	{
+		const Matrix34 primaryGrip = GetOffHandWeaponTransform() * pistol.GetInverseGripTransform().GetInvertedFast();
+		const Vec3 handPosition = GetWorldControllerWeaponTransform(side).GetTranslation();
+		if (handPosition.GetDistance(primaryGrip.GetTranslation()) <= 0.18f)
+		{
+			m_mainHandReleased = false;
+			SetTwoHandStability(pistol, true);
+		}
+	}
+	return true;
+}
+
+bool VRManager::UpdatePistolGrips(CPlayer& player, const bool (&down)[2], const bool (&pressed)[2])
+{
+	const EntityId currentId = player.GetCurrentItemId();
+	CWeapon* current = player.GetWeapon(currentId);
+	CWeapon* pistol = current && UsesIndependentPistolGrip(*current) ? current : nullptr;
+	EntityId slaveId = pistol ? pistol->GetDualWieldSlaveId() : 0;
+	for (int side = 0; side < 2; ++side)
+	{
+		if (!m_weaponEquipment.GetWeapon(side))
+			continue;
+		CWeapon* held = GetHeldPistol(side);
+		if (!held || !UpdatePistolSupportGrip(*held, side, down, pressed))
+			StowPistol(&player, side);
+	}
+
+	if (m_grippedWeapon || (currentId && (!current || (GetWeaponSlot(*current) == WeaponSlot::None
+		&& current->GetEntity()->GetClass() != CItem::sFistsClass))))
+		return false;
+
+	CWeapon* offHandItem = player.GetWeaponByClass(CItem::sOffHandClass);
+	if ((!current || (!current->IsMounted() && !current->IsModifying())) && (!offHandItem || !offHandItem->IsSelected()))
+	{
+		for (int side = 0; side < 2; ++side)
+		{
+			if (!pressed[side] || m_weaponEquipment.GetWeapon(side) || side == GetPistolSupportHand())
+				continue;
+			if (!IsHandNearHip(side == 0 ? LEFT_HAND : RIGHT_HAND))
+			{
+				if (!m_offHandWeapon)
+					if (CWeapon* held = GetHeldPistol(1 - side))
+						TryGrabWeaponWithOffHand(*held, side);
+				continue;
+			}
+			if (!pistol)
+			{
+				CWeapon* candidate = player.GetWeaponByClass(CItem::sSOCOMClass);
+				if (candidate && candidate->IsDualWieldSlave())
+					candidate = player.GetWeapon(candidate->GetDualWieldMasterId());
+				if (!candidate || !candidate->CanSelect())
+					continue;
+				player.SelectItem(candidate->GetEntityId(), true);
+				if (player.GetCurrentItemId() != candidate->GetEntityId())
+					continue;
+				pistol = candidate;
+				slaveId = pistol->GetDualWieldSlaveId();
+			}
+
+			// The native pair uses the left-hand model for the second pistol.
+			EntityId itemId = side == 0 && slaveId ? slaveId : pistol->GetEntityId();
+			if (itemId == m_weaponEquipment.GetWeapon(1 - side))
+				itemId = itemId == slaveId ? pistol->GetEntityId() : slaveId;
+			if (CWeapon* selected = player.GetWeapon(itemId))
+				m_weaponEquipment.Equip(side, *selected);
+		}
+
+	}
+	return m_weaponEquipment.HasWeapon();
+}
+
 void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed)
 {
 	if (!player || !player->GetInventory() || !player->CanUseVRWeaponSlots())
@@ -1179,6 +1439,12 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 		m_slotPlayer = player->GetEntityId();
 		std::fill(std::begin(m_slotItems), std::end(m_slotItems), EntityId(0));
 	}
+
+	const bool leftIsMain = GetHandSide(WEAPON_HAND) == 0;
+	const bool gripDown[2] = {leftIsMain ? mainGripDown : offGripDown, leftIsMain ? offGripDown : mainGripDown};
+	const bool gripPressed[2] = {leftIsMain ? mainGripPressed : offGripPressed, leftIsMain ? offGripPressed : mainGripPressed};
+	if (!gEnv->bMultiplayer && UpdatePistolGrips(*player, gripDown, gripPressed))
+		return;
 
 	EntityId currentId = player->GetCurrentItemId();
 	CWeapon* weapon = player->GetWeapon(currentId);
@@ -1251,6 +1517,12 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 
 void VRManager::ResetWeaponGrip()
 {
+	if (m_weaponEquipment.HasWeapon())
+	{
+		CPlayer* player = GetLocalPlayer();
+		for (int side = 0; side < 2; ++side)
+			StowPistol(player, side);
+	}
 	DetachOffHandFromWeapon();
 	m_grippedWeapon = 0;
 }
@@ -1258,7 +1530,8 @@ void VRManager::ResetWeaponGrip()
 bool VRManager::IsOffHandGrabbingWeapon() const
 {
 	CPlayer* player = GetLocalPlayer();
-	return player && m_offHandWeapon && m_offHandWeapon == player->GetCurrentItemId();
+	return player && m_offHandWeapon
+		&& (m_offHandWeapon == player->GetCurrentItemId() || GetPistolSupportHand() >= 0);
 }
 
 void VRManager::TryGrabWeaponWithOffHand()
@@ -1268,12 +1541,17 @@ void VRManager::TryGrabWeaponWithOffHand()
 	if (!weapon || weapon->GetEntityId() != m_grippedWeapon || weapon->IsDualWield() || weapon->IsMounted())
 		return;
 
-	Vec3 controllerPos = GetWorldControllerWeaponTransform(GetHandSide(OFF_HAND)).GetTranslation();
-	Vec3 grabPosition = weapon->GetEntity()->GetWorldTM().TransformPoint(weapon->GetLocalOffHandGrabPosition());
+	TryGrabWeaponWithOffHand(*weapon, GetHandSide(OFF_HAND));
+}
+
+void VRManager::TryGrabWeaponWithOffHand(CWeapon& weapon, int side)
+{
+	const Vec3 controllerPos = GetWorldControllerWeaponTransform(side).GetTranslation();
+	const Vec3 grabPosition = weapon.GetEntity()->GetWorldTM().TransformPoint(weapon.GetLocalOffHandGrabPosition());
 	if (grabPosition.GetDistance(controllerPos) <= 0.3f)
 	{
-		m_offHandWeapon = weapon->GetEntityId();
-		SetTwoHandStability(*weapon, true);
+		m_offHandWeapon = weapon.GetEntityId();
+		SetTwoHandStability(weapon, true);
 	}
 }
 
@@ -1352,14 +1630,30 @@ bool VRManager::IsHandNearShoulder(EVRHand hand)
 
 bool VRManager::IsHandNearHip(EVRHand hand)
 {
-	int handSide = GetHandSide(hand);
-	Matrix44 headTransform = gXR->GetHmdTransform();
-	Matrix34 handTransform = gXR->GetInput()->GetControllerTransform(handSide);
+	const int side = GetHandSide(hand);
+	auto* input = gXR->GetInput();
+	if (!input->HasControllerPose(side))
+		return false;
 
-	// check for hip: at least some way down from head position and forward pointing mostly down
-	float headHeight = headTransform.GetTranslation().z;
-	float handHeight = handTransform.GetTranslation().z;
-	return handHeight <= .7f * headHeight && Vec3(0, 0, -1).Dot(handTransform.GetColumn1()) > .7f;
+	const Matrix34 handTransform = input->GetControllerTransform(side);
+	const Vec3 handPosition = handTransform.GetTranslation();
+	if (handPosition.z < 0.30f || handTransform.GetColumn1().z >= -0.7f)
+		return false;
+
+	const Matrix44 headTransform = gXR->GetHmdTransform();
+	const Vec3 headPosition = headTransform.GetTranslation();
+	const float yaw = Ang3(headTransform).z;
+	const Vec3 handFromHead = Matrix33::CreateRotationZ(-yaw) * (handPosition - headPosition);
+	const float grenadeDistance = clamp_tpl(g_pGameCVars->vr_inventory_distance, 0.05f, 0.50f);
+	if (handFromHead.y > grenadeDistance)
+		return false;
+
+	// Match the belt height used by the grenade pickup, with one holster beside each hip.
+	const float beltDrop = clamp_tpl(headPosition.z * 0.40f, 0.43f, 0.66f);
+	const Vec3 holsterCenter(side == 0 ? -0.25f : 0.25f, -0.03f, -beltDrop);
+	const Vec3 offset = handFromHead - holsterCenter;
+	const Vec3 normalizedOffset(offset.x / 0.14f, offset.y / 0.13f, offset.z / 0.17f);
+	return normalizedOffset.GetLengthSquared() <= 1.f;
 }
 
 bool VRManager::IsHandNearChest(EVRHand hand)
