@@ -15,6 +15,8 @@ History:
 #include "Actor.h"
 #include "Player.h"
 #include "Game.h"
+#include "GameCVars.h"
+#include "GameRules.h"
 #include "Projectile.h"
 #include "WeaponSystem.h"
 #include "OffHand.h"
@@ -416,6 +418,47 @@ void CThrow::DoDrop()
 }
 
 //-----------------------------------------------------
+bool CThrow::ThrowGrenadeFromVR(const Vec3& position, const Vec3& velocity, float remainingFuse)
+{
+	IEntityClass* ammo = GetAmmoType();
+	CActor* owner = m_pWeapon->GetOwnerActor();
+	CGameRules* rules = g_pGame->GetGameRules();
+	if (!ammo || !owner || !rules || m_fireparams.clip_size != 0 || !IsReadyToFire())
+		return false;
+
+	CProjectile* projectile = m_pWeapon->SpawnAmmo(ammo, false);
+	if (!projectile)
+		return false;
+
+	const Vec3 direction = velocity.GetNormalizedSafe(Vec3(0, 1, 0));
+	const uint16 sequence = m_pWeapon->GenerateShootSeqN();
+	projectile->SetParams(owner->GetEntityId(), m_pWeapon->GetHostId(), m_pWeapon->GetEntityId(),
+		m_pWeapon->GetFireModeIdx(GetName()), m_fireparams.damage, rules->GetHitTypeId(m_fireparams.hit_type.c_str()));
+	projectile->SetSequence(sequence);
+	if (m_fireparams.track_projectiles)
+		projectile->SetTracked(true);
+	projectile->InitWithAI();
+	// The VR launch velocity already contains the full speed, including a stationary release.
+	projectile->Launch(position, direction, velocity, 0.f);
+	if (remainingFuse >= 0.f)
+	{
+		IEntity* entity = projectile->GetEntity();
+		entity->KillTimer(CProjectile::ePTIMER_LIFETIME);
+		entity->SetTimer(CProjectile::ePTIMER_LIFETIME, max(1, int(remainingFuse * 1000.f)));
+	}
+
+	if (!g_pGameCVars->i_unlimitedammo)
+		m_pWeapon->SetInventoryAmmoCount(ammo, max(0, m_pWeapon->GetInventoryAmmoCount(ammo) - 1));
+	if (OutOfAmmo())
+		m_pWeapon->OnOutOfAmmo(ammo);
+
+	owner->ExtendCombat();
+	g_pGame->GetIGameFramework()->GetIGameplayRecorder()->Event(owner->GetEntity(),
+		GameplayEvent(eGE_WeaponShot, ammo->GetName(), 1, reinterpret_cast<void*>(static_cast<UINT_PTR>(m_pWeapon->GetEntityId()))));
+	m_pWeapon->OnShoot(owner->GetEntityId(), projectile->GetEntity()->GetId(), ammo, position, direction, velocity);
+	return true;
+}
+
 void CThrow::ThrowGrenade()
 {
 	//Grenade speed scale is always one (for player)

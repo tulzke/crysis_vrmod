@@ -745,14 +745,14 @@ public:
 	void HideArm(int side);
 	QuatT CalcHandFromControllerInWeapon(int side);
 
-	Vec3 GetOffHandGrabLocation() const { return m_offHandGrabLocation; }
+	Vec3 GetLocalOffHandGrabPosition() const { return m_localOffHandGrabPosition; }
 
 	virtual void GetFiringOriginAndDirection(Vec3& origin, Vec3& direction);
 
 	float GetTwoHandYawOffset() const { return m_twoHandYawOffset; }
 private:
 	QuatT m_gripLocation;
-	Vec3 m_offHandGrabLocation;
+	Vec3 m_localOffHandGrabPosition = Vec3(ZERO);
 	bool m_fireOffHand = false;
 protected:
 	Matrix33 m_gripCorrection;

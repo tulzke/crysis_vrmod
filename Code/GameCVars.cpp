@@ -884,6 +884,7 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_movement_mode", &vr_movement_mode, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controls the orientation of player movement. 0 - head, 1 - controller");
 	pConsole->Register("vr_weapon_pitch_offset", &vr_weapon_pitch_offset, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Adjust weapon vertical holding angle");
 	pConsole->Register("vr_weapon_yaw_offset", &vr_weapon_yaw_offset, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Adjust weapon horizontal holding angle");
+	pConsole->Register("vr_inventory_distance", &vr_inventory_distance, 0.12f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Distance in meters from the head to the grenade pickup point");
 	pConsole->Register("vr_weapon_crosshair", &vr_weapon_crosshair, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, displays a simple crosshair for player weapons to assist with aiming in VR");
 	pConsole->Register("vr_vehicle_crosshair", &vr_vehicle_crosshair, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, displays a simple crosshair for vehicle weapons to assist with aiming in VR");
 	pConsole->Register("vr_cutscenes_angle_snap", &vr_cutscenes_angle_snap, 45, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Ignores camera rotation in cutscenes until the angle difference reaches this value, then snaps the angle to the new value");
@@ -921,6 +922,7 @@ void SCVars::ReleaseVRCVars(IConsole* pConsole)
 	pConsole->UnregisterVariable("vr_weapon_hand", true);
 	pConsole->UnregisterVariable("vr_movement_hand", true);
 	pConsole->UnregisterVariable("vr_weapon_angle_offset", true);
+	pConsole->UnregisterVariable("vr_inventory_distance", true);
 	pConsole->UnregisterVariable("vr_enable_crosshair", true);
 	pConsole->UnregisterVariable("vr_cutscenes_angle_snap", true);
 	pConsole->UnregisterVariable("vr_cinema_3d", true);

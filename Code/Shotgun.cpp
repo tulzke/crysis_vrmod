@@ -218,6 +218,9 @@ void CShotgun::EndReload(int zoomed)
 
 bool CShotgun::CanFire(bool considerAmmo) const
 {
+	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
+		return false;
+
 	return (m_next_shot<=0.0f) && (m_spinUpTime<=0.0f) &&
 		!m_pWeapon->IsBusy() && !m_pWeapon->IsSwitchingFireMode() && (!considerAmmo || !OutOfAmmo() || !m_fireparams.ammo_type_class || m_fireparams.clip_size == -1);
 }

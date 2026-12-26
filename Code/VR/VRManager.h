@@ -17,6 +17,8 @@
 
 using Microsoft::WRL::ComPtr;
 
+class COffHand;
+
 class VRManager
 {
 public:
@@ -83,9 +85,24 @@ public:
 
 	void CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weapon);
 
+	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
+	void ResetWeaponGrip();
+	bool IsMainHandGrippingWeapon() const { return m_grippedWeapon && !m_mainHandReleased; }
 	void TryGrabWeaponWithOffHand();
 	void DetachOffHandFromWeapon();
-	bool IsOffHandGrabbingWeapon() const { return m_offHandFollowsWeapon; }
+	bool IsOffHandGrabbingWeapon() const;
+	bool IsWeaponHeldOnlyByOffHand(EntityId weaponId) const { return weaponId && m_offHandWeapon == weaponId && m_mainHandReleased; }
+	bool CanCycleWeaponSlot();
+	void CycleWeaponSlot();
+	float GetFistGripAmount(int side);
+	void SerializeWeaponSlots(TSerialize ser, EntityId playerId);
+	void UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], const bool (&gripPressed)[2], const bool (&triggerDown)[2]);
+	bool IsHoldingGrenade(int side) const { return m_grenadeHand == side; }
+	bool CanCycleGrenade(int side) const;
+	void CycleGrenade(int side);
+	void PauseGrenadeInput();
+	void ResetGrenadeGrip();
+	void DrawGrenadeArc() const;
 
 	CPlayer* GetLocalPlayer() const;
 
@@ -140,7 +157,60 @@ private:
 
 	bool m_wasInMenu = false;
 
-	bool m_offHandFollowsWeapon = false;
+	enum class WeaponSlot { Shoulder, Hip, Explosives, None };
+	WeaponSlot GetWeaponSlot();
+	WeaponSlot GetWeaponSlot(const CWeapon& weapon) const;
+	void SelectSlotWeapon(CPlayer& player, WeaponSlot slot, bool cycle);
+	Matrix34 GetOffHandWeaponTransform();
+
+	EntityId m_slotPlayer = 0;
+	EntityId m_slotItems[static_cast<int>(WeaponSlot::None)] = {};
+	EntityId m_grippedWeapon = 0;
+	EntityId m_offHandWeapon = 0;
+	bool m_mainHandReleased = false;
+	Matrix34 m_offHandToWeapon = Matrix34(IDENTITY);
+
+	bool IsHandHoldingWeapon(int side) const;
+	void UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& transform, bool useMeshPivot = false);
+	bool AttachGrenadeToHand(IStatObj* model);
+	void DetachGrenadeFromHand();
+	float StartGrenadeGripAnimation(const char* name);
+	void SampleGrenadeGripAnimation(float phase);
+	Vec3 SampleGrenadeHand(int side);
+	void UpdateGrenadeAim(int side, const Vec3& aimPosition, const Vec3& shoulder, const Vec3& gaze);
+
+	struct GrenadeHandSample
+	{
+		Vec3 position;
+		double time;
+	};
+	GrenadeHandSample m_grenadeSamples[12];
+	int m_grenadeSampleCount = 0;
+	Vec3 m_grenadeTrackingVelocity = Vec3(ZERO);
+	Matrix34 m_grenadeHandMount = Matrix34(IDENTITY);
+	bool m_grenadeHandMountValid = false;
+	EntityId m_grenadeAttachmentWeapon = 0;
+	int m_grenadeAttachmentSide = -1;
+	int m_grenadeHand = -1;
+	int m_heldGrenadeMode = -1;
+	EntityId m_grenadeOwner = 0;
+	EntityId m_grenadeModel = 0;
+	int m_grenadeModelMode = -1;
+	_smart_ptr<ICharacterInstance> m_grenadeGripCharacter;
+	int m_grenadeReleaseHand = -1;
+	float m_grenadeReleaseStart = 0.f;
+	float m_grenadeReleaseDuration = 0.f;
+	bool m_grenadeNearby[2] = {};
+	bool m_grenadeTriggerReady = false;
+	bool m_grenadeArmed = false;
+	float m_grenadeFuseEnd = 0.f;
+	float m_nextGrenadeTick = 0.f;
+	bool m_grenadeAimAllowed = false;
+	bool m_grenadeAimActive = false;
+	double m_lastGrenadeSwing = -1.0;
+	Vec3 m_grenadeAimDirection = Vec3(0, 1, 0);
+	Vec3 m_grenadeArc[105];
+	unsigned int m_grenadeArcCount = 0;
 
 	int m_smoothHeightType = 0;
 	float m_smoothedHeight = 0;

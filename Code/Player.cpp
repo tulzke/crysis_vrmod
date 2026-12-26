@@ -4227,6 +4227,8 @@ void CPlayer::FullSerialize( TSerialize ser )
 	CActor::FullSerialize(ser);
 
 	m_pMovementController->Serialize(ser);
+	if (IsClient() && ser.GetSerializationTarget() != eST_Network)
+		gVR->SerializeWeaponSlots(ser, GetEntityId());
 
 	if(ser.IsReading())
 		ResetScreenFX();
@@ -6457,6 +6459,12 @@ int32 CPlayer::GetMaxArmor() const
 }
 
 //-----------------------------------------------------------------------
+bool CPlayer::CanUseVRWeaponSlots()
+{
+	return GetHealth() > 0 && !GetSpectatorMode() && !GetLinkedVehicle() && !m_stats.mountedWeaponID
+		&& !m_stats.animationControlled && !m_stats.inFreefall && !m_stats.isOnLadder && !IsFrozen() && !ShouldSwim();
+}
+
 bool CPlayer::CanFire()
 {
 	//AI can always
@@ -6466,6 +6474,9 @@ bool CPlayer::CanFire()
 	//For the player
 
 	float velSqr = m_stats.velocity.len2();
+
+	if (IsClient() && gVR->IsWeaponHeldOnlyByOffHand(GetCurrentItemId()))
+		return false;
 
 	//1- Player can not fire while sprinting
 	if(m_stats.bSprinting && velSqr>0.2f &&

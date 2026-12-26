@@ -167,7 +167,8 @@ void VRGui::DrawSettingsMenu()
 	if (m_vrResolutionScale == 0)
 		m_vrResolutionScale = g_pGameCVars->vr_resolution_scale;
 
-	ImGui::Begin("VR Settings", &m_settingsMenuOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+	bool settingsMenuOpen = m_settingsMenuOpen;
+	ImGui::Begin("VR Settings", &settingsMenuOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 	ImGui::SetWindowPos(ImVec2(0.25f * windowSize.x, 0.25f * windowSize.y));
 	ImGui::SetWindowSize(ImVec2(0.7f * windowSize.x, 0.7f * windowSize.y));
 	ImGui::Text("Configure your VR experience here");
@@ -211,10 +212,23 @@ void VRGui::DrawSettingsMenu()
 		ImGui::RadioButton("Head", &g_pGameCVars->vr_movement_mode, 0);
 		ImGui::SameLine();
 		ImGui::RadioButton("Controller", &g_pGameCVars->vr_movement_mode, 1);
+
+		bool controllerSmoothing = g_pGameCVars->vr_controller_smoothing;
+		if (ImGui::Checkbox("Enable hand smoothing", &controllerSmoothing))
+			g_pGameCVars->vr_controller_smoothing = controllerSmoothing;
+
+		float handSmoothingMs = 1000.f / max(1.f, g_pGameCVars->vr_controller_smoothing_speed);
+		ImGui::BeginDisabled(!controllerSmoothing);
+		if (ImGui::SliderFloat("Hand smoothing strength", &handSmoothingMs, 5.f, 200.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp))
+			g_pGameCVars->vr_controller_smoothing_speed = 1000.f / handSmoothingMs;
+		ImGui::SetItemTooltip("Higher values steady both hands more and add more delay to hand rotation.");
+		ImGui::EndDisabled();
 	}
 
 	if (ImGui::CollapsingHeader("Weapons"))
 	{
+		ImGui::SliderFloat("Inventory distance", &g_pGameCVars->vr_inventory_distance, 0.05f, 0.50f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Adjust the distance of the grenade pickup point in front of your body.");
 		bool weaponCrosshair = g_pGameCVars->vr_weapon_crosshair;
 		ImGui::Checkbox("Crosshair helper for player weapons", &weaponCrosshair);
 		ImGui::SetItemTooltip("Draws a small sphere to help you aim");
@@ -284,14 +298,9 @@ void VRGui::DrawSettingsMenu()
 		g_pGameCVars->vr_enable_frustum_tweaks = frustumTweaks;
 
 		ImGui::SliderFloat("Render resolution scale", &m_vrResolutionScale, 0.5f, 2.f);
-
-		bool controllerSmoothing = g_pGameCVars->vr_controller_smoothing;
-		ImGui::Checkbox("Enable controller smoothing", &controllerSmoothing);
-		g_pGameCVars->vr_controller_smoothing = controllerSmoothing;
-		ImGui::SliderFloat("Smoothing speed", &g_pGameCVars->vr_controller_smoothing_speed, 20.f, 200.f);
 	}
 
-	if (ImGui::Button("Close"))
+	if (ImGui::Button("Close") || !settingsMenuOpen)
 	{
 		CloseSettingsMenu();
 	}

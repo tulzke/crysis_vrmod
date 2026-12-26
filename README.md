@@ -57,12 +57,12 @@ When you boot up the VR mod, you will notice a number of additional buttons in t
 
 Note that this mod features smooth locomotion and vehicle sections; it requires steady VR legs to play. The basic gameplay
 should feel familiar to experienced VR players. Some notable controls you should know about:
-- there are 3 weapon "holsters" that each store multiple weapons; you can cycle through them by pressing your main hand's grip
-  button at the relevant holster location
-  - hip holster: stores pistols and bare fists; point your hand downwards near your hip and press grip
-  - shoulder holster: stores your two main assault weapons; lift your hand over your shoulders and press grip
-  - chest/back holster: stores explosives; put your hand in front of your chest or behind your back and press grip
-- you can grab weapons with both hands; this will increase accuracy and reduce spread and recoil
+- Hold Grip with your weapon hand in a slot to draw its last selected weapon. Tap A/X with the weapon hand in its slot to choose the next item, including when you return to the slot while holding the weapon.
+  - The hip slot stores pistols. Point your hand down near your hip.
+  - The shoulder slot stores your main weapons. Lift your hand over your shoulder.
+  - The chest and back share one slot for explosives.
+- A second Grip at the weapon's support point steadies your aim. Your support hand can hold the weapon on its own while you move your weapon hand, and firing resumes when you grip the main handle again.
+- Release both grips to stow the weapon. Squeeze Grip away from a slot to make a fist for melee.
 - your nanosuit has 4 distinct modes: armor, speed, strength and cloak. You can access and enable these modes through the suit menu.
   To bring it up, press and hold your right stick/trackpad, then move your hand in the direction of the mode you want to select and let go.
 - You can modify your weapon's accessories. The accessories menu is available through the suit menu, to the lower left.

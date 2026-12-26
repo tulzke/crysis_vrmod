@@ -520,7 +520,7 @@ void CProjectile::SetVelocity(const Vec3 &pos, const Vec3 &dir, const Vec3 &velo
 	if (m_pPhysicalEntity->GetType()==PE_PARTICLE)
 	{
 		pe_params_particle particle;
-		particle.heading = totalVelocity.GetNormalized();
+		particle.heading = totalVelocity.GetNormalizedSafe(dir);
 		particle.velocity = totalVelocity.GetLength();
 
 		m_pPhysicalEntity->SetParams(&particle);

@@ -11,6 +11,7 @@ public:
 	void Shutdown();
 
 	void Update();
+	void ResetWeaponInput();
 
 	Matrix34 GetControllerTransform(int hand);
 	Matrix34 GetControllerWeaponTransform(int hand);
@@ -20,6 +21,9 @@ public:
 	void DisableHandMovementForQuickMenu();
 
 	float GetGripAmount(int side) const;
+	float GetSqueezeAmount(int side) const { return m_gripAmount[side]; }
+	bool HasControllerPose(int side) const { return m_controllerPoseValid[side]; }
+	const Vec3& GetRawControllerPosition(int side) const { return m_rawControllerPos[side]; }
 
 	void SendHapticEvent(EVRHand hand, float duration, float amplitude, float frequency = XR_FREQUENCY_UNSPECIFIED);
 	void SendHapticEvent(float duration, float amplitude, float frequency = XR_FREQUENCY_UNSPECIFIED);
@@ -37,6 +41,7 @@ private:
 		bool pressOnRelease = false;
 		float longPressActivationTime = 0.25f;
 		bool longPressActive = false;
+		bool cycleSlotOnShortPress = false;
 		float timePressed = -1;
 	};
 
@@ -60,7 +65,6 @@ private:
 	BooleanAction m_menu;
 	BooleanAction m_suitMenu;
 	BooleanAction m_binoculars;
-	BooleanAction m_nextWeapon;
 	BooleanAction m_use;
 	BooleanAction m_gripUse;
 	BooleanAction m_nightvision;
@@ -85,6 +89,15 @@ private:
 
 	float m_gripAmount[2] = {};
 	float m_triggerAmount[2] = {};
+	bool m_gripDown[2] = {};
+	bool m_gripPressed[2] = {};
+	bool m_gripReleasedWhilePaused[2] = {};
+	bool m_weaponInputActive = false;
+	bool m_primaryFireActive = false;
+	bool m_primaryFireReady = false;
+	bool m_triggerDown[2] = {};
+	bool m_grenadeTypeButtonCaptured[2] = {};
+	float m_grenadeTypePressedAt[2] = { -1.f, -1.f };
 
 	bool m_wasJumpActive = false;
 	bool m_wasCrouchActive = false;
@@ -97,8 +110,10 @@ private:
 	bool m_quickMenuActive = false;
 	Vec3 m_quickMenuInitialHandPosition;
 
-	Vec3 m_controllerPos[2];
-	Quat m_controllerRot[2];
+	Vec3 m_controllerPos[2] = { Vec3(ZERO), Vec3(ZERO) };
+	Vec3 m_rawControllerPos[2] = { Vec3(ZERO), Vec3(ZERO) };
+	Quat m_controllerRot[2] = { Quat(IDENTITY), Quat(IDENTITY) };
+	bool m_controllerPoseValid[2] = {};
 
 	void CreateInputActions();
 	void SuggestBindings();
@@ -111,8 +126,13 @@ private:
 	void UpdateHUDActions();
 	void UpdatePlayerMovement();
 	void UpdateGripAmount();
+	void PauseWeaponInput();
+	void UpdatePrimaryFire(bool enabled);
+	bool UpdateGrenadeTypeButton(BooleanAction& action, int side, bool occupied);
+	void ReleasePrimaryFire();
 	void UpdateWeaponScopes();
-	void UpdateBooleanAction(BooleanAction& action);
+	XrActionStateBoolean ReadBooleanAction(const BooleanAction& action);
+	void UpdateBooleanAction(BooleanAction& action, bool cycleSlotOnShortPress = false);
 	void UpdateBooleanActionForMenu(BooleanAction& action, EDeviceId device, EKeyId key);
 	void UpdateControllerPoses();
 

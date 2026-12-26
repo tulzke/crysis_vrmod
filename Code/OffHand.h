@@ -132,6 +132,10 @@ public:
 	void OnEndCutScene();
 
 	void GetAvailableGrenades(std::vector<string> &grenades);
+	int FindVRGrenadeMode(bool advance) const;
+	bool SelectVRGrenadeMode(int mode);
+	IStatObj* GetVRGrenadeModel(int mode);
+	bool ThrowVRGrenade(int mode, const Vec3& position, const Vec3& velocity, float remainingFuse);
 
 	ILINE void SetResetTimer(float t) { m_resetTimer = t;}
 	ILINE int32 GetGrabType() const { return m_grabType; }

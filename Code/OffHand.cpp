@@ -35,6 +35,10 @@ History:
 
 #define MAX_GRENADE_TYPES 4
 
+static const char* const grenadeAccessories[MAX_GRENADE_TYPES] = {
+	"OffhandGrenade", "OffhandSmoke", "OffhandFlashbang", "OffhandNanoDisruptor"
+};
+
 #define INPUT_DEF     0
 #define INPUT_USE			1
 #define INPUT_LBM     2
@@ -3114,6 +3118,57 @@ bool COffHand::IsHoldingEntity()
 }
 
 //==============================================================
+int COffHand::FindVRGrenadeMode(bool advance) const
+{
+	const int selected = clamp_tpl(m_lastFireModeId, 0, MAX_GRENADE_TYPES - 1);
+	for (int i = 0; i < MAX_GRENADE_TYPES; ++i)
+	{
+		const int mode = (selected + i + int(advance)) % MAX_GRENADE_TYPES;
+		IFireMode* fireMode = GetFireMode(mode);
+		if (fireMode && fireMode->GetAmmoType() && !fireMode->OutOfAmmo())
+			return mode;
+	}
+	return -1;
+}
+
+bool COffHand::SelectVRGrenadeMode(int mode)
+{
+	if (mode < 0 || mode >= MAX_GRENADE_TYPES || m_currentState != eOHS_INIT_STATE)
+		return false;
+	IFireMode* fireMode = GetFireMode(mode);
+	if (!fireMode || !fireMode->GetAmmoType() || fireMode->OutOfAmmo())
+		return false;
+
+	m_lastFireModeId = mode;
+	if (GetCurrentFireMode() != mode)
+	{
+		SetCurrentFireMode(mode);
+		if (g_pGame->GetHUD())
+			g_pGame->GetHUD()->FireModeSwitch(true);
+	}
+	return true;
+}
+
+IStatObj* COffHand::GetVRGrenadeModel(int mode)
+{
+	if (mode < 0 || mode >= MAX_GRENADE_TYPES)
+		return nullptr;
+
+	const IItemParamsNode* item = m_pItemSystem->GetItemParams(grenadeAccessories[mode]);
+	const IItemParamsNode* geometry = item ? item->GetChild("geometry") : nullptr;
+	const IItemParamsNode* firstPerson = geometry ? geometry->GetChild("firstperson") : nullptr;
+	const char* path = firstPerson ? firstPerson->GetAttribute("name") : nullptr;
+	return path && path[0] ? gEnv->p3DEngine->LoadStatObj(path) : nullptr;
+}
+
+bool COffHand::ThrowVRGrenade(int mode, const Vec3& position, const Vec3& velocity, float remainingFuse)
+{
+	if (!SelectVRGrenadeMode(mode))
+		return false;
+
+	return static_cast<CThrow*>(GetFireMode(mode))->ThrowGrenadeFromVR(position, velocity, remainingFuse);
+}
+
 void COffHand::GetAvailableGrenades(std::vector<string> &grenades)
 {
 	if(!GetFireMode(0)->OutOfAmmo())
@@ -3296,14 +3351,8 @@ void COffHand::AttachGrenadeToHand(int grenade, bool fp /*=true*/, bool attach /
 	//Attach grenade to hand
 	if(fp)
 	{
-		if(grenade==0)
-			DoSwitchAccessory("OffhandGrenade");
-		else if(grenade==1)
-			DoSwitchAccessory("OffhandSmoke");
-		else if(grenade==2)
-			DoSwitchAccessory("OffhandFlashbang");
-		else if(grenade==3)
-			DoSwitchAccessory("OffhandNanoDisruptor");
+		if (grenade >= 0 && grenade < MAX_GRENADE_TYPES)
+			DoSwitchAccessory(grenadeAccessories[grenade]);
 	}
 	else
 	{

@@ -118,6 +118,7 @@ public:
 
 	void SetSpeedScale(float speedScale) { m_speed_scale = speedScale; }
 	void ThrowingGrenade(bool throwing) { m_usingGrenade = throwing; }
+	bool ThrowGrenadeFromVR(const Vec3& position, const Vec3& velocity, float remainingFuse);
 
 protected:
 

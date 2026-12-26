@@ -645,6 +645,7 @@ void CGame::OnSaveGame(ISaveGame* pSaveGame)
 
 void CGame::OnLoadGame(ILoadGame* pLoadGame)
 {
+	gXR->GetInput()->ResetWeaponInput();
 	int difficulty = g_pGameCVars->g_difficultyLevel;
 	pLoadGame->GetMetadata("sp_difficulty", difficulty);
 	if(difficulty != g_pGameCVars->g_difficultyLevel)

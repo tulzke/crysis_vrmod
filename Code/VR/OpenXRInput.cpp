@@ -122,6 +122,7 @@ void OpenXRInput::Shutdown()
 		DestroyAction(m_grip[i]);
 		DestroyAction(m_trigger[i]);
 		DestroyAction(m_haptics[i]);
+		m_controllerPoseValid[i] = false;
 	}
 	DestroyAction(m_primaryFire.handle);
 	DestroyAction(m_sprint.handle);
@@ -129,7 +130,6 @@ void OpenXRInput::Shutdown()
 	DestroyAction(m_menu.handle);
 	DestroyAction(m_suitMenu.handle);
 	DestroyAction(m_binoculars.handle);
-	DestroyAction(m_nextWeapon.handle);
 	DestroyAction(m_use.handle);
 	DestroyAction(m_gripUse.handle);
 	DestroyAction(m_nightvision.handle);
@@ -169,9 +169,16 @@ void OpenXRInput::Update()
 	XrActionsSyncInfo syncInfo{ XR_TYPE_ACTIONS_SYNC_INFO };
 	syncInfo.countActiveActionSets = activeSets.size();
 	syncInfo.activeActionSets = activeSets.data();
-	XR_CheckResult(xrSyncActions(m_session, &syncInfo), "syncing actions");
+	XrResult syncResult = xrSyncActions(m_session, &syncInfo);
+	XR_CheckResult(syncResult, "syncing actions");
 
 	UpdateControllerPoses();
+	UpdateGripAmount();
+	if (syncResult != XR_SUCCESS)
+	{
+		PauseWeaponInput();
+		return;
+	}
 
 	float pointerX, pointerY;
 	if (CalcControllerHudIntersection(g_pGameCVars->vr_weapon_hand, pointerX, pointerY))
@@ -201,13 +208,20 @@ void OpenXRInput::Update()
 		ImGui::GetIO().AddMousePosEvent(mouseX / windowSize.x * renderSize.x, mouseY / windowSize.y * renderSize.y);
 	}
 
+	if (g_pGame->GetMenu()->IsLoadingScreenActive() || gEnv->pSystem->IsSerializingFile())
+	{
+		PauseWeaponInput();
+		return;
+	}
 	if (g_pGame->GetMenu()->IsMenuActive())
 	{
+		PauseWeaponInput();
 		UpdateMenuActions();
 		return;
 	}
 	if (g_pGame->GetHUD() && g_pGame->GetHUD()->GetModalHUD())
 	{
+		PauseWeaponInput();
 		UpdateHUDActions();
 		return;
 	}
@@ -215,6 +229,12 @@ void OpenXRInput::Update()
 	CPlayer *pPlayer = static_cast<CPlayer *>(gEnv->pGame->GetIGameFramework()->GetClientActor());
 	if (pPlayer && pPlayer->GetLinkedVehicle())
 	{
+		if (m_weaponInputActive)
+		{
+			PauseWeaponInput();
+			gVR->ResetGrenadeGrip();
+		}
+		gVR->ResetWeaponGrip();
 		UpdateVehicleActions();
 	}
 	else
@@ -314,7 +334,6 @@ void OpenXRInput::CreateInputActions()
 	CreateBooleanAction(m_ingameSet, m_menu, "menu_toggle", "Open menu / show objectives", &g_pGameActions->xi_hud_back);
 	CreateBooleanAction(m_ingameSet, m_sprint, "sprint", "Sprint", &g_pGameActions->sprint);
 	CreateBooleanAction(m_ingameSet, m_reload, "reload", "Reload", &g_pGameActions->reload, &g_pGameActions->firemode);
-	CreateBooleanAction(m_ingameSet, m_nextWeapon, "next_weapon", "Next Weapon", &g_pGameActions->nextitem, nullptr, false);
 	CreateBooleanAction(m_ingameSet, m_use, "use", "Use", &g_pGameActions->xi_use);
 	CreateBooleanAction(m_ingameSet, m_gripUse, "grip_use", "Grip/Use", &g_pGameActions->use);
 	CreateBooleanAction(m_ingameSet, m_binoculars, "binoculars", "Binoculars", &g_pGameActions->xi_binoculars);
@@ -406,7 +425,6 @@ void OpenXRInput::SuggestBindings()
 	touch.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 	touch.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 	touch.AddBinding(m_suitMenu.handle, "/user/hand/<!movement>/input/thumbstick/click");
-	touch.AddBinding(m_nextWeapon.handle, "/user/hand/<weapon>/input/squeeze/value");
 	touch.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 	touch.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/value");
 	touch.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
@@ -446,7 +464,6 @@ void OpenXRInput::SuggestBindings()
 	knuckles.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 	knuckles.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 	knuckles.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
-	knuckles.AddBinding(m_nextWeapon.handle, "/user/hand/<weapon>/input/squeeze/force");
 	knuckles.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 	knuckles.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
 	knuckles.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
@@ -487,7 +504,6 @@ void OpenXRInput::SuggestBindings()
 		frame.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 		frame.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 		frame.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
-		frame.AddBinding(m_nextWeapon.handle, "/user/hand/<weapon>/input/squeeze/force");
 		frame.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
 		frame.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
 		frame.AddBinding(m_binoculars.handle, "/user/hand/<!weapon>/input/a/click");
@@ -562,10 +578,16 @@ void OpenXRInput::UpdateMeleeAttacks()
 
 	for (int i = 0; i < 2; ++i)
 	{
+		if (!HasControllerPose(i) || gVR->IsHoldingGrenade(i))
+			continue;
+		bool fists = weapon->GetEntity()->GetClass() == CItem::sFistsClass;
+		bool gripping = fists ? gVR->GetFistGripAmount(i) >= 0.6f : GetGripAmount(i) >= 0.95f;
+		if (!gripping)
+			continue;
 		Vec3 controllerVelocity = GetControllerVelocity(i);
 		// need to be holding grip and pass a certain velocity threshold to trigger melee attacks
 		// also, only consider movements that are somewhat in the direction of where you look at
-		if (GetGripAmount(i) >= .95f && controllerVelocity.GetLength() > g_pGameCVars->vr_melee_trigger_velocity && controllerVelocity.Dot(hmdForward) > 0.7f)
+		if (controllerVelocity.GetLength() > g_pGameCVars->vr_melee_trigger_velocity && controllerVelocity.Dot(hmdForward) > 0.7f)
 		{
 			// check if the attack would actually hit something, otherwise don't perform one
 			SMovementState info;
@@ -586,31 +608,69 @@ void OpenXRInput::UpdateMeleeAttacks()
 
 void OpenXRInput::UpdateIngameActions()
 {
+	CPlayer* player = gVR->GetLocalPlayer();
+	int main = gVR->GetHandSide(WEAPON_HAND);
+	int off = gVR->GetHandSide(OFF_HAND);
+	bool gripDown[2];
+	bool gripPressed[2];
+	bool grenadeOccupied[2];
+	for (int side = 0; side < 2; ++side)
+	{
+		gripDown[side] = m_gripDown[side] && !m_gripReleasedWhilePaused[side];
+		gripPressed[side] = m_weaponInputActive && m_gripPressed[side] && HasControllerPose(side);
+		grenadeOccupied[side] = gVR->IsHoldingGrenade(side);
+	}
+	gVR->UpdateGrenadeGrip(player, gripDown, gripPressed, m_triggerDown);
+	for (int side = 0; side < 2; ++side)
+		grenadeOccupied[side] |= gVR->IsHoldingGrenade(side);
+
+	bool mainGripDown = gripDown[main] && !grenadeOccupied[main];
+	bool offGripDown = gripDown[off] && !grenadeOccupied[off];
+	if (!mainGripDown && gVR->IsMainHandGrippingWeapon())
+	{
+		m_primaryFireActive = false;
+		m_primaryFireReady = false;
+		m_reload.timePressed = -1;
+		m_reload.longPressActive = false;
+	}
+	gVR->UpdateWeaponGrip(player, mainGripDown, offGripDown,
+		gripPressed[main] && !grenadeOccupied[main], gripPressed[off] && !grenadeOccupied[off]);
+	if (!m_weaponInputActive)
+		m_primaryFireReady = false;
+	m_weaponInputActive = player != nullptr;
+	m_gripReleasedWhilePaused[main] = m_gripReleasedWhilePaused[off] = false;
+
 	UpdatePlayerMovement();
-	UpdateGripAmount();
 	UpdateWeaponScopes();
 	UpdateMeleeAttacks();
 	UpdateBooleanAction(m_sprint);
 	UpdateBooleanAction(m_menu);
 	UpdateBooleanAction(m_suitMenu);
-	UpdateBooleanAction(m_primaryFire);
-	UpdateBooleanAction(m_nextWeapon);
-	UpdateBooleanAction(m_reload);
-	UpdateBooleanAction(m_use);
-	UpdateBooleanAction(m_gripUse);
-	UpdateBooleanAction(m_binoculars);
+	bool offHandOnly = player && gVR->IsWeaponHeldOnlyByOffHand(player->GetCurrentItemId());
+	if (!UpdateGrenadeTypeButton(m_reload, main, grenadeOccupied[main]) && !offHandOnly)
+		UpdateBooleanAction(m_reload, gVR->CanCycleWeaponSlot());
+	UpdatePrimaryFire(!offHandOnly && !grenadeOccupied[main]);
+	if (!grenadeOccupied[off])
+	{
+		UpdateBooleanAction(m_use);
+		if (!gVR->IsOffHandGrabbingWeapon())
+			UpdateBooleanAction(m_gripUse);
+	}
+	if (!UpdateGrenadeTypeButton(m_binoculars, off, grenadeOccupied[off]))
+		UpdateBooleanAction(m_binoculars);
 	UpdateBooleanAction(m_nightvision);
-	UpdateBooleanAction(m_melee);
-	UpdateBooleanAction(m_grenades);
+	if (!offHandOnly && !grenadeOccupied[main])
+		UpdateBooleanAction(m_melee);
+	if (gEnv->bMultiplayer)
+		UpdateBooleanAction(m_grenades);
 	UpdateBooleanAction(m_menuClick);
 }
 
 void OpenXRInput::UpdateVehicleActions()
 {
 	UpdatePlayerMovement();
-	UpdateGripAmount();
 	UpdateBooleanAction(m_menu);
-	UpdateBooleanAction(m_primaryFire);
+	UpdatePrimaryFire(true);
 	UpdateBooleanAction(m_menuClick);
 	UpdateBooleanAction(m_vecBoost);
 	UpdateBooleanAction(m_vecAfterburner);
@@ -642,7 +702,6 @@ void OpenXRInput::UpdateMenuActions()
 void OpenXRInput::UpdateHUDActions()
 {
 	UpdatePlayerMovement();
-	UpdateGripAmount();
 	UpdateBooleanAction(m_menu);
 	UpdateBooleanAction(m_suitMenu);
 	UpdateBooleanAction(m_menuClick);
@@ -807,38 +866,82 @@ void OpenXRInput::UpdatePlayerMovement()
 
 void OpenXRInput::UpdateGripAmount()
 {
-	XrActionStateFloat state{ XR_TYPE_ACTION_STATE_FLOAT };
 	XrActionStateGetInfo getInfo{ XR_TYPE_ACTION_STATE_GET_INFO };
 	getInfo.subactionPath = XR_NULL_PATH;
 
-	int offHand = 1 - g_pGameCVars->vr_weapon_hand;
-	float prevOffHandGrip = m_gripAmount[offHand];
 	for (int side = 0; side < 2; ++side)
 	{
+		XrActionStateFloat squeeze{ XR_TYPE_ACTION_STATE_FLOAT };
 		getInfo.action = m_grip[side];
-		xrGetActionStateFloat(m_session, &getInfo, &state);
-		m_gripAmount[side] = state.isActive ? state.currentState : 0;
+		xrGetActionStateFloat(m_session, &getInfo, &squeeze);
+		m_gripAmount[side] = squeeze.isActive ? squeeze.currentState : 0.f;
+		bool wasDown = m_gripDown[side];
+		m_gripDown[side] = m_gripAmount[side] >= (wasDown ? 0.45f : 0.6f);
+		m_gripPressed[side] = m_gripDown[side] && !wasDown;
 
+		XrActionStateFloat trigger{ XR_TYPE_ACTION_STATE_FLOAT };
 		getInfo.action = m_trigger[side];
-		xrGetActionStateFloat(m_session, &getInfo, &state);
-		m_triggerAmount[side] = state.isActive ? state.currentState : 0;
+		xrGetActionStateFloat(m_session, &getInfo, &trigger);
+		m_triggerAmount[side] = trigger.isActive ? trigger.currentState : 0.f;
+		m_triggerDown[side] = m_triggerAmount[side] >= (m_triggerDown[side] ? 0.45f : 0.6f);
+	}
+}
+
+void OpenXRInput::PauseWeaponInput()
+{
+	ReleasePrimaryFire();
+	gVR->PauseGrenadeInput();
+	m_weaponInputActive = false;
+	m_reload.timePressed = -1;
+	m_reload.longPressActive = false;
+	for (int side = 0; side < 2; ++side)
+	{
+		m_gripReleasedWhilePaused[side] |= !m_gripDown[side];
+		m_grenadeTypePressedAt[side] = -1.f;
+	}
+}
+
+void OpenXRInput::ResetWeaponInput()
+{
+	PauseWeaponInput();
+	m_grenadeTypeButtonCaptured[0] = m_grenadeTypeButtonCaptured[1] = false;
+	gVR->ResetWeaponGrip();
+	gVR->ResetGrenadeGrip();
+}
+
+void OpenXRInput::ReleasePrimaryFire()
+{
+	m_primaryFireReady = false;
+	if (m_primaryFireActive)
+	{
+		CPlayer* player = gVR->GetLocalPlayer();
+		IPlayerInput* input = player ? player->GetPlayerInput() : nullptr;
+		if (input)
+			input->OnAction(g_pGameActions->attack1, eAAM_OnRelease, 0.f);
+		m_primaryFireActive = false;
+	}
+}
+
+void OpenXRInput::UpdatePrimaryFire(bool enabled)
+{
+	XrActionStateBoolean state = ReadBooleanAction(m_primaryFire);
+	if (!enabled || !state.isActive || !state.currentState)
+	{
+		ReleasePrimaryFire();
+		m_primaryFireReady = enabled && state.isActive && !state.currentState;
+		return;
 	}
 
-	CPlayer *pPlayer = static_cast<CPlayer *>(gEnv->pGame->GetIGameFramework()->GetClientActor());
-	if (!pPlayer)
-		return;
-	IPlayerInput* input = pPlayer->GetPlayerInput();
-	if (!input)
-		return;
-
-	const float gripActivationAmount = 0.6f;
-	if (m_gripAmount[offHand] >= gripActivationAmount && prevOffHandGrip < gripActivationAmount)
+	if (m_primaryFireReady && state.changedSinceLastSync)
 	{
-		input->OnAction(g_pGameActions->off_hand_weapon_grab, eAAM_OnPress, 0);
-	}
-	else if (m_gripAmount[offHand] < gripActivationAmount && prevOffHandGrip >= gripActivationAmount)
-	{
-		input->OnAction(g_pGameActions->off_hand_weapon_grab, eAAM_OnRelease, 0);
+		CPlayer* player = gVR->GetLocalPlayer();
+		IPlayerInput* input = player ? player->GetPlayerInput() : nullptr;
+		if (input)
+		{
+			input->OnAction(g_pGameActions->attack1, eAAM_OnPress, 1.f);
+			m_primaryFireActive = true;
+		}
+		m_primaryFireReady = false;
 	}
 }
 
@@ -855,17 +958,18 @@ void OpenXRInput::UpdateWeaponScopes()
 	if (!weapon || !weapon->HasScope())
 		return;
 
+	bool twoHanded = gVR->IsOffHandGrabbingWeapon() && gVR->IsMainHandGrippingWeapon();
 	if (!weapon->IsZoomed() && !weapon->IsZooming())
 	{
 		// if scope is close to eyes, activate weapon zoom mode
-		if (!player->IsSwimming() && !player->IsSprinting() && gVR->IsOffHandGrabbingWeapon() && gVR->IsHandNearHead(WEAPON_HAND, 0.25f))
+		if (!player->IsSwimming() && !player->IsSprinting() && twoHanded && gVR->IsHandNearHead(WEAPON_HAND, 0.25f))
 		{
 			input->OnAction(g_pGameActions->xi_zoom, eAAM_OnPress, 1);
 		}
 	}
 	else
 	{
-		if (!gVR->IsOffHandGrabbingWeapon() || !gVR->IsHandNearHead(WEAPON_HAND, 0.35f))
+		if (!twoHanded || !gVR->IsHandNearHead(WEAPON_HAND, 0.35f))
 		{
 			// either moved away from eye or let go with off hand, so stop zooming
 			input->OnAction(g_pGameActions->xi_zoom, eAAM_OnPress, 1);
@@ -873,7 +977,45 @@ void OpenXRInput::UpdateWeaponScopes()
 	}
 }
 
-void OpenXRInput::UpdateBooleanAction(BooleanAction& action)
+XrActionStateBoolean OpenXRInput::ReadBooleanAction(const BooleanAction& action)
+{
+	XrActionStateBoolean state{ XR_TYPE_ACTION_STATE_BOOLEAN };
+	XrActionStateGetInfo getInfo{ XR_TYPE_ACTION_STATE_GET_INFO };
+	getInfo.action = action.handle;
+	XR_CheckResult(xrGetActionStateBoolean(m_session, &getInfo, &state), "getting boolean action state", m_instance);
+	return state;
+}
+
+bool OpenXRInput::UpdateGrenadeTypeButton(BooleanAction& action, int side, bool occupied)
+{
+	if (!occupied && !m_grenadeTypeButtonCaptured[side])
+		return false;
+
+	action.timePressed = -1.f;
+	action.longPressActive = false;
+	const XrActionStateBoolean state = ReadBooleanAction(action);
+	const bool canCycle = gVR->CanCycleGrenade(side);
+	if (!canCycle)
+		m_grenadeTypePressedAt[side] = -1.f;
+	if (!state.isActive || !state.currentState)
+	{
+		const float pressed = m_grenadeTypePressedAt[side];
+		if (state.isActive && state.changedSinceLastSync && pressed >= 0.f
+			&& gEnv->pTimer->GetAsyncCurTime() - pressed < action.longPressActivationTime)
+			gVR->CycleGrenade(side);
+		m_grenadeTypePressedAt[side] = -1.f;
+		m_grenadeTypeButtonCaptured[side] = false;
+	}
+	else
+	{
+		m_grenadeTypeButtonCaptured[side] = true;
+		if (state.changedSinceLastSync && canCycle)
+			m_grenadeTypePressedAt[side] = gEnv->pTimer->GetAsyncCurTime();
+	}
+	return true;
+}
+
+void OpenXRInput::UpdateBooleanAction(BooleanAction& action, bool cycleSlotOnShortPress)
 {
 	CPlayer *pPlayer = static_cast<CPlayer *>(gEnv->pGame->GetIGameFramework()->GetClientActor());
 	if (!pPlayer)
@@ -882,11 +1024,7 @@ void OpenXRInput::UpdateBooleanAction(BooleanAction& action)
 	if (!input)
 		return;
 
-	XrActionStateBoolean state{ XR_TYPE_ACTION_STATE_BOOLEAN };
-	XrActionStateGetInfo getInfo{ XR_TYPE_ACTION_STATE_GET_INFO };
-	getInfo.subactionPath = XR_NULL_PATH;
-	getInfo.action = action.handle;
-	XR_CheckResult(xrGetActionStateBoolean(m_session, &getInfo, &state), "getting boolean action state", m_instance);
+	XrActionStateBoolean state = ReadBooleanAction(action);
 
 	if (!state.isActive || !action.onPress)
 		return;
@@ -906,14 +1044,23 @@ void OpenXRInput::UpdateBooleanAction(BooleanAction& action)
 	if (state.changedSinceLastSync && state.currentState == XR_TRUE)
 	{
 		action.timePressed = gEnv->pTimer->GetAsyncCurTime();
+		action.cycleSlotOnShortPress = cycleSlotOnShortPress;
 	}
 	else if (state.changedSinceLastSync && state.currentState == XR_FALSE)
 	{
-		if (action.longPressActive && action.onLongPress && action.sendLongRelease)
+		if (action.timePressed >= 0 && action.cycleSlotOnShortPress)
+		{
+			if (cycleSlotOnShortPress && gEnv->pTimer->GetAsyncCurTime() - action.timePressed < action.longPressActivationTime)
+			{
+				ReleasePrimaryFire();
+				gVR->CycleWeaponSlot();
+			}
+		}
+		else if (action.longPressActive && action.onLongPress && action.sendLongRelease)
 		{
 			input->OnAction(*action.onLongPress, eAAM_OnRelease, 0);
 		}
-		else if (action.onPress && !action.longPressActive)
+		else if (action.timePressed >= 0 && !action.longPressActive)
 		{
 			// we are only activating on release to distinguish from a long press
 			input->OnAction(*action.onPress, eAAM_OnPress, 1);
@@ -926,7 +1073,7 @@ void OpenXRInput::UpdateBooleanAction(BooleanAction& action)
 		action.longPressActive = false;
 	}
 
-	if (state.currentState == XR_TRUE && action.timePressed >= 0 && !action.longPressActive)
+	if (state.currentState == XR_TRUE && action.timePressed >= 0 && !action.longPressActive && !action.cycleSlotOnShortPress)
 	{
 		float curTime = gEnv->pTimer->GetAsyncCurTime();
 		if (curTime - action.timePressed >= action.longPressActivationTime)
@@ -972,10 +1119,19 @@ void OpenXRInput::UpdateBooleanActionForMenu(BooleanAction& action, EDeviceId de
 
 void OpenXRInput::UpdateControllerPoses()
 {
+	const XrSpaceLocationFlags validPoseFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+	const float smoothingStep = max(1.f, g_pGameCVars->vr_controller_smoothing_speed) * gEnv->pTimer->GetRealFrameTime();
+	const float rotationBlend = 1.f - expf(-smoothingStep);
+
 	for (int i = 0; i < 2; ++i)
 	{
 		XrSpaceLocation location{ XR_TYPE_SPACE_LOCATION };
-		XR_CheckResult(xrLocateSpace(m_gripSpace[i], m_trackingSpace, gXR->GetNextFrameDisplayTime(), &location), "locating grip space", m_instance);
+		XrResult result = xrLocateSpace(m_gripSpace[i], m_trackingSpace, gXR->GetNextFrameDisplayTime(), &location);
+		if (!XR_CheckResult(result, "locating grip space", m_instance) || (location.locationFlags & validPoseFlags) != validPoseFlags)
+		{
+			m_controllerPoseValid[i] = false;
+			continue;
+		}
 
 		// the grip pose has a peculiar orientation that we need to fix
 		Matrix33 correction = Matrix33::CreateRotationX(-gf_PI/2);
@@ -983,30 +1139,21 @@ void OpenXRInput::UpdateControllerPoses()
 
 		Vec3 controllerPos = controllerTransform.GetTranslation();
 		Quat controllerRot = Quat(controllerTransform);
+		m_rawControllerPos[i] = controllerPos;
 
-		if (!g_pGameCVars->vr_controller_smoothing)
+		if (!g_pGameCVars->vr_controller_smoothing || !m_controllerPoseValid[i])
 		{
 			m_controllerPos[i] = controllerPos;
 			m_controllerRot[i] = controllerRot;
+			m_controllerPoseValid[i] = true;
 			continue;
 		}
 
-		if (m_controllerRot[i].GetLength() < .5f)
-		{
-			// probably uniniialized, so just set it
-			m_controllerRot[i] = controllerRot;
-			m_controllerPos[i] = controllerPos;
-		}
-
-		// smooth controller poses with SLERP
-		float angleDiff = controllerRot | m_controllerRot[i];
-		if (angleDiff < 0)
-			angleDiff = -angleDiff;
-		float distance = 100.f * max(0.01f, controllerPos.GetDistance(m_controllerPos[i]));
-
-		float lerpSpeed = g_pGameCVars->vr_controller_smoothing_speed * gEnv->pTimer->GetFrameTime();
-		m_controllerPos[i] = Vec3::CreateLerp(m_controllerPos[i], controllerPos, min(1.0f, lerpSpeed * distance));
-		m_controllerRot[i] = Quat::CreateSlerp(m_controllerRot[i], controllerRot, min(1.0f, lerpSpeed * angleDiff));
+		// Catch up faster on large hand movements while smoothing small tracking changes.
+		float positionSpeedScale = max(1.f, 100.f * controllerPos.GetDistance(m_controllerPos[i]));
+		float positionBlend = 1.f - expf(-smoothingStep * positionSpeedScale);
+		m_controllerPos[i] = Vec3::CreateLerp(m_controllerPos[i], controllerPos, positionBlend);
+		m_controllerRot[i] = Quat::CreateSlerp(m_controllerRot[i], controllerRot, rotationBlend);
 	}
 }
 

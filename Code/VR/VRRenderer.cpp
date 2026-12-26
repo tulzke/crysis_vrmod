@@ -323,7 +323,10 @@ void VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* 
 	{
 		renderFunc(pSystem);
 		if (renderMode == RM_VR)
+		{
+			gVR->DrawGrenadeArc();
 			DrawCrosshair();
+		}
 	}
 
 	pSystem->SetViewCamera(m_originalViewCamera);

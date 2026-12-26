@@ -3812,7 +3812,7 @@ void CWeapon::PostProcessArms()
 		// mirror location for left-handed players
 		localOffHandGrabPos.x = -localOffHandGrabPos.x;
 	}
-	m_offHandGrabLocation = GetEntity()->GetWorldTM().TransformPoint(localOffHandGrabPos);
+	m_localOffHandGrabPosition = localOffHandGrabPos;
 
 	const char* slot = IsDualWieldSlave() ? "hand_L_term" : "hand_R_term";
 	m_gripLocation = skeleton->GetAbsJointByID(skeleton->GetJointIDByName(slot));
@@ -3837,8 +3837,10 @@ void CWeapon::PostProcessArms()
 	if (g_pGameCVars->vr_weapon_hand == 0 && GetEntity()->GetClass() != CItem::sFistsClass && GetEntity()->GetClass() != CItem::sOffHandClass && !IsDualWield())
 	{
 		// unfortunately we have to hide the arms when attached to the weapon, since we can't seem to mirror the models
-		HideArm(0);
-		if (gVR->IsOffHandGrabbingWeapon() || IsReloading())
+		bool offHandOnly = gVR->IsWeaponHeldOnlyByOffHand(GetEntityId());
+		if (!offHandOnly)
+			HideArm(0);
+		if (gVR->IsOffHandGrabbingWeapon() || (!offHandOnly && IsReloading()))
 			HideArm(1);
 	}
 

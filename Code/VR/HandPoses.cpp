@@ -123,3 +123,23 @@ void ApplyHandPose(int side, ISkeletonPose* skeleton, float openToClosed)
         }
     }
 }
+
+bool ApplyVanillaGrenadeGrip(int side, ISkeletonPose* skeleton, ISkeletonPose* grenadeSkeleton)
+{
+    const JointData* target = side == 0 ? openHandLeft : openHandRight;
+    bool applied = false;
+    for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
+    {
+        const int from = grenadeSkeleton->GetJointIDByName(openHandLeft[i].name);
+        const int to = skeleton->GetJointIDByName(target[i].name);
+        if (from < 0 || to < 0)
+            continue;
+
+        const Quat source = grenadeSkeleton->GetRelJointByID(from).q;
+        QuatT pose = skeleton->GetDefaultRelJointByID(to);
+        pose.q = side == 0 ? source : Quat(source.w, -source.v.x, -source.v.y, source.v.z);
+        skeleton->SetPostProcessQuat(to, pose);
+        applied = true;
+    }
+    return applied;
+}

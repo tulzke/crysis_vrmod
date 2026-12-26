@@ -692,6 +692,9 @@
     <ClCompile Include="VR\VRManager.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
+    <ClCompile Include="VR\VRGrenades.cpp">
+      <Filter>VR Mod</Filter>
+    </ClCompile>
     <ClCompile Include="VR\OpenXRRuntime.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>

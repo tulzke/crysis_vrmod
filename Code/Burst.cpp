@@ -13,6 +13,8 @@ History:
 #include "StdAfx.h"
 #include "Burst.h"
 #include "Actor.h"
+#include "VR/VRManager.h"
+#include "Weapon.h"
 
 
 //------------------------------------------------------------------------
@@ -117,6 +119,12 @@ void CBurst::StopFire()
 {
 	if(m_firing)
 		SmokeEffect();
+	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
+	{
+		m_firing = false;
+		m_bursting = false;
+		m_burst_shot = 1;
+	}
 }
 
 //------------------------------------------------------------------------

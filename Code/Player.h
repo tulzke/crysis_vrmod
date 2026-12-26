@@ -361,6 +361,7 @@ public:
 	virtual bool IsSwimming() {	return m_bSwimming; }
 	virtual bool IsSprinting();
 	virtual bool CanFire();
+	bool CanUseVRWeaponSlots();
 	virtual bool Init( IGameObject * pGameObject );
 	virtual void PostInit( IGameObject * pGameObject );
 	virtual void InitClient( int channelId );
