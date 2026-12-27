@@ -57,21 +57,30 @@ void VRGui::ClickedNoFocus()
 	m_manualWindowOpen = false;
 }
 
-void VRGui::Render()
+void VRGui::Render(bool binocularDot)
 {
 	if (!gVR->IsInitialized())
 		return;
 
 	Vec2i windowSize = gVRRenderer->GetWindowSize();
 	Vec2i renderSize = gVR->GetRenderSize();
-	SetScale(g_pGameCVars->vr_gui_scale * windowSize.y / 1080.f * max(renderSize.y / windowSize.y, renderSize.x / windowSize.x));
+	if (!binocularDot)
+		SetScale(g_pGameCVars->vr_gui_scale * windowSize.y / 1080.f * max(renderSize.y / windowSize.y, renderSize.x / windowSize.x));
 	ImGui::GetIO().DisplaySize = ImVec2((float)renderSize.x, (float)renderSize.y);
 	ImGui_ImplDX10_NewFrame();
 	ImGui::NewFrame();
 
-	ImGui::GetIO().MouseDrawCursor = ImGui::GetIO().WantCaptureMouse;
-
-	Draw();
+	ImGui::GetIO().MouseDrawCursor = !binocularDot && ImGui::GetIO().WantCaptureMouse;
+	if (binocularDot)
+	{
+		const ImVec2 center(renderSize.x * 0.5f, renderSize.y * 0.5f);
+		const float radius = max(1.f, renderSize.x * 0.0017f * min(3.f, g_pGameCVars->vr_binocular_dot_size));
+		ImDrawList* draw = ImGui::GetForegroundDrawList();
+		draw->AddCircleFilled(center, radius + max(1.f, radius * 0.55f), IM_COL32(0, 8, 12, 245));
+		draw->AddCircleFilled(center, radius, IM_COL32(210, 255, 255, 255));
+	}
+	else
+		Draw();
 
 	ImGui::Render();
 	ImGui_ImplDX10_RenderDrawData(ImGui::GetDrawData());
@@ -255,8 +264,30 @@ void VRGui::DrawSettingsMenu()
 
 	if (ImGui::CollapsingHeader("Comfort"))
 	{
+		ImGui::SliderFloat("Binocular horizon at 8x", &g_pGameCVars->vr_binocular_horizon, 24.f, 80.f, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Base horizon distance. Increase to move the scene farther away. Zoom reduction adjusts the horizon automatically.");
+		float depth = 100.f * g_pGameCVars->vr_binocular_depth;
+		if (ImGui::SliderFloat("Binocular stereo depth", &depth, 0.f, 100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+			g_pGameCVars->vr_binocular_depth = depth * 0.01f;
+		ImGui::SetItemTooltip("Base stereo depth before zoom reduction. At 0% both eyes share one image.");
+		bool reduceStereo = g_pGameCVars->vr_binocular_zoom_reduction != 0;
+		ImGui::Checkbox("Reduce stereo at high zoom", &reduceStereo);
+		g_pGameCVars->vr_binocular_zoom_reduction = reduceStereo;
+		ImGui::SetItemTooltip("Gradually halves stereo depth at 8x while keeping targets around 64 m at the same apparent depth.");
+		bool hideOverlay = g_pGameCVars->vr_binocular_hide_overlay != 0;
+		ImGui::Checkbox("Hide binocular overlay", &hideOverlay);
+		g_pGameCVars->vr_binocular_hide_overlay = hideOverlay;
+		ImGui::SetItemTooltip("Hide the HUD, rangefinder and dot in the binocular view to check the scene on its own.");
+		ImGui::SliderFloat("Binocular minimum distance", &g_pGameCVars->vr_binocular_distance, 1.f, 20.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Increase this limit if nearby targets feel too close.");
+		ImGui::SliderFloat("Binocular dot size", &g_pGameCVars->vr_binocular_dot_size, 0.f, 3.f, "%.1fx", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Set to 0 to show only the original reticle.");
 		ImGui::SliderFloat("Binocular view smoothing", &g_pGameCVars->vr_binocular_smoothing_ms, 0.f, 200.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SetItemTooltip("Base smoothing time, multiplied by binocular magnification. Higher values add more delay; 0 disables smoothing.");
+		ImGui::SetItemTooltip("Base smoothing time for slow movements, multiplied by magnification. Zero disables smoothing and aim hold.");
+		ImGui::BeginDisabled(g_pGameCVars->vr_binocular_smoothing_ms <= 0.f);
+		ImGui::SliderFloat("Binocular aim hold at 8x", &g_pGameCVars->vr_binocular_hold_deg, 0.f, 0.25f, "%.2f deg", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Holds the view during tiny head movements and follows larger turns quickly. Set to 0 for constant smoothing.");
+		ImGui::EndDisabled();
 		bool seatedMode = g_pGameCVars->vr_seated_mode;
 		ImGui::Checkbox("Seated Mode", &seatedMode);
 		g_pGameCVars->vr_seated_mode = seatedMode;

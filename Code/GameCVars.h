@@ -475,6 +475,13 @@ struct SCVars
 	int vr_controller_smoothing;
 	float vr_controller_smoothing_speed;
 	float vr_binocular_smoothing_ms;
+	float vr_binocular_hold_deg;
+	float vr_binocular_distance;
+	float vr_binocular_horizon;
+	float vr_binocular_depth;
+	int vr_binocular_zoom_reduction;
+	int vr_binocular_hide_overlay;
+	float vr_binocular_dot_size;
 
 	SCVars()
 	{

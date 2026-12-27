@@ -12,7 +12,7 @@ public:
     void SetScale(float scale);
     void ClickedNoFocus();
 
-    void Render();
+    void Render(bool binocularDot);
 
 private:
     void SetupStyle(float scale);

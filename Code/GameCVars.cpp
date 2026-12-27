@@ -908,11 +908,25 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_controller_smoothing", &vr_controller_smoothing, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Enable controller smoothing");
 	pConsole->Register("vr_controller_smoothing_speed", &vr_controller_smoothing_speed, 50, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controller smoothing speed");
 	pConsole->Register("vr_binocular_smoothing_ms", &vr_binocular_smoothing_ms, 40.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular view smoothing in milliseconds; 0 disables smoothing");
+	pConsole->Register("vr_binocular_hold_deg", &vr_binocular_hold_deg, 0.08f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular aim hold radius in degrees at 8x; 0 uses constant smoothing");
+	pConsole->Register("vr_binocular_distance", &vr_binocular_distance, 3.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Minimum apparent distance of the binocular reticle and target in meters");
+	pConsole->Register("vr_binocular_horizon", &vr_binocular_horizon, 32.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Apparent distance of the binocular horizon at 8x, in meters");
+	pConsole->Register("vr_binocular_depth", &vr_binocular_depth, 1.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular stereo depth (0 = shared image, 1 = full stereo)");
+	pConsole->Register("vr_binocular_zoom_reduction", &vr_binocular_zoom_reduction, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Gradually reduce binocular stereo depth by up to half at 8x");
+	pConsole->Register("vr_binocular_hide_overlay", &vr_binocular_hide_overlay, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Hide the HUD and reticle while testing the binocular view");
+	pConsole->Register("vr_binocular_dot_size", &vr_binocular_dot_size, 1.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular dot size multiplier (0 = original HUD only)");
 }
 
 void SCVars::ReleaseVRCVars(IConsole* pConsole)
 {
 	pConsole->UnregisterVariable("vr_binocular_smoothing_ms", true);
+	pConsole->UnregisterVariable("vr_binocular_hold_deg", true);
+	pConsole->UnregisterVariable("vr_binocular_distance", true);
+	pConsole->UnregisterVariable("vr_binocular_horizon", true);
+	pConsole->UnregisterVariable("vr_binocular_depth", true);
+	pConsole->UnregisterVariable("vr_binocular_zoom_reduction", true);
+	pConsole->UnregisterVariable("vr_binocular_hide_overlay", true);
+	pConsole->UnregisterVariable("vr_binocular_dot_size", true);
 	pConsole->UnregisterVariable("vr_cutscenes_2d", true);
 	pConsole->UnregisterVariable("vr_yaw_deadzone_angle", true);
 	pConsole->UnregisterVariable("vr_shadow_optimization", true);

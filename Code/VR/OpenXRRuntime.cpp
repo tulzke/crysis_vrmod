@@ -381,8 +381,28 @@ void OpenXRRuntime::FinishFrame()
 
 	std::vector<XrCompositionLayerBaseHeader*> layers;
 	VRRenderMode renderMode = gVRRenderer->GetRenderMode();
-	if (renderMode == RM_VR)
+	if (renderMode == RM_VR || renderMode == RM_BINOCULARS)
 	{
+		if (renderMode == RM_BINOCULARS)
+		{
+			// Use a common orientation with the actual eye positions. The reticle
+			// and both projections share the same predicted stage-space pose.
+			const BinocularProjection& optics = gVR->GetBinocularProjection();
+			// A zero baseline alone still allows different effects on successive
+			// eye passes. Share the center image, retaining each eye's projection.
+			if (optics.eyeOffset == 0.f)
+				views[1].subImage = views[0].subImage;
+			hudLayer.pose = CrysisToOpenXR(optics.hudPose);
+			hudLayer.size = { optics.distance, optics.height };
+			for (int eye = 0; eye < 2; ++eye)
+			{
+				const Vec2 center = optics.centerTan[eye];
+				const Vec2 half = optics.halfFovTan;
+				views[eye].pose.orientation = hudLayer.pose.orientation;
+				views[eye].fov = { atanf(center.x - half.x), atanf(center.x + half.x),
+					atanf(center.y + half.y), atanf(center.y - half.y) };
+			}
+		}
 		layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&stereoLayer));
 	}
 	else if (renderMode == RM_3D)

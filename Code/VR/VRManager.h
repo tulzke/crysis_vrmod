@@ -20,6 +20,17 @@ using Microsoft::WRL::ComPtr;
 
 class COffHand;
 
+struct BinocularProjection
+{
+	Matrix34 hudPose = Matrix34(IDENTITY);
+	float distance = 3.f;
+	float height = 3.f;
+	Vec2 halfFovTan = Vec2(1.f, 1.f);
+	Vec2 centerTan[2] = { Vec2(0.f, 0.f), Vec2(0.f, 0.f) };
+	float verticalFov = 1.f;
+	float eyeOffset = 0.f;
+};
+
 class VRManager
 {
 public:
@@ -74,6 +85,7 @@ public:
 	Matrix34 GetEyeTransform(int eye) const;
 	Matrix34 GetBinocularEyeTransform(int eye) const;
 	float GetBinocularZoomScale() const;
+	const BinocularProjection& GetBinocularProjection() const { return m_binocularProjection; }
 
 	EStance GetPhysicalStance() const;
 
@@ -158,8 +170,17 @@ private:
 	void UpdateSmoothedPlayerHeight();
 
 	float m_prevViewYaw = 0;
+	// Store the filtered head pose in stage space, independent of roomscale recentering.
 	Quat m_binocularViewRotation = Quat(IDENTITY);
+	Vec3 m_binocularViewPosition = Vec3(ZERO);
+	float m_binocularRotationFollow = 0.f;
+	float m_binocularPositionFollow = 0.f;
 	bool m_binocularViewValid = false;
+	BinocularProjection m_binocularProjection;
+	float m_binocularInverseDepth = 0.f;
+	void UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold);
+	Matrix34 GetBinocularCenterTransform() const;
+	void UpdateBinocularProjection();
 	mutable float m_updatedViewYaw = 0;
 
 	void InitDevice(IDXGISwapChain* swapchain);

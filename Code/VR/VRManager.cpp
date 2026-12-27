@@ -135,27 +135,97 @@ void VRManager::ReinitializeXR()
 	gXR->CreateSession(m_device11.Get());
 }
 
+namespace
+{
+	// Use different start and stop thresholds so noise near the boundary
+	// cannot repeatedly release and re-engage the hold.
+	float BinocularFollowBlend(float error, float radius, float dt, float slowRate, float fastRate, float& follow)
+	{
+		if (error <= radius * (follow > 0.f ? 0.45f : 1.f))
+		{
+			follow = 0.f;
+			return 0.f;
+		}
+
+		// Reach the fast response at four radii. Let it decay briefly after a
+		// turn so the last fraction of the movement doesn't trail behind.
+		const float relativeError = error / radius;
+		const float t = clamp_tpl((relativeError - 1.f) / 3.f, 0.f, 1.f);
+		const float movement = t * t * (3.f - 2.f * t);
+		follow = max(0.01f, max(movement, follow * expf(-dt / 0.06f)));
+		// Slow fine adjustments near the stop threshold to avoid stepping
+		// between moving and holding during a very slow pan.
+		const float fine = clamp_tpl((relativeError - 0.4f) / 0.6f, 0.f, 1.f);
+		return fine * (1.f - expf(-dt * (slowRate + (fastRate - slowRate) * follow)));
+	}
+}
+
+void VRManager::UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold)
+{
+	const float dt = gEnv->pTimer->GetRealFrameTime();
+	const float baseMs = max(0.f, g_pGameCVars->vr_binocular_smoothing_ms);
+	const float slowRate = 1000.f * zoomScale / max(0.01f, baseMs);
+	if (!m_binocularViewValid || baseMs <= 0.f || dt > 0.25f)
+	{
+		m_binocularViewRotation = head;
+		m_binocularViewPosition = center;
+		m_binocularRotationFollow = m_binocularPositionFollow = 0.f;
+	}
+	else if (hold <= 0.f)
+	{
+		m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, head, 1.f - expf(-dt * slowRate));
+		m_binocularViewPosition = center;
+		m_binocularRotationFollow = m_binocularPositionFollow = 0.f;
+	}
+	else if (dt > 0.f)
+	{
+		const float radius = hold * min(1.f, 0.125f / zoomScale);
+		const float fastRate = max(1000.f / 12.f, 3000.f / baseMs);
+		const Quat delta = head * m_binocularViewRotation.GetInverted();
+		// atan2 retains sub-degree precision when the quaternion dot rounds to 1.
+		const float angle = 2.f * atan2f(delta.v.GetLength(), fabsf(delta.w));
+		const float rotationBlend = BinocularFollowBlend(angle, DEG2RAD(radius), dt,
+			slowRate, fastRate, m_binocularRotationFollow);
+		// At the default 8x hold radius, ignore translations up to 1.5 mm.
+		const float positionBlend = BinocularFollowBlend(center.GetDistance(m_binocularViewPosition),
+			0.0015f * (radius / 0.08f), dt, slowRate, fastRate, m_binocularPositionFollow);
+		if (rotationBlend > 0.f)
+			m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, head, rotationBlend);
+		m_binocularViewPosition = Vec3::CreateLerp(m_binocularViewPosition, center, positionBlend);
+	}
+	m_binocularViewValid = true;
+}
+
+Matrix34 VRManager::GetBinocularCenterTransform() const
+{
+	const Matrix33 reference = GetReferenceTransform();
+	return Matrix34::Create(Vec3(1.f, 1.f, 1.f), Quat(reference) * m_binocularViewRotation,
+		reference * (m_binocularViewPosition - m_referencePosition));
+}
+
 void VRManager::AwaitFrame()
 {
 	if (!m_initialized)
 		return;
 
 	gXR->AwaitFrame();
-	if (gVRRenderer->AreBinocularsActive() && gXR->ArePosesValid())
-	{
-		Quat headRotation = Quat::CreateSlerp(Quat(GetEyeTransform(0)), Quat(GetEyeTransform(1)), 0.5f);
-		float smoothingMs = max(0.f, g_pGameCVars->vr_binocular_smoothing_ms) / GetBinocularZoomScale();
-		if (!m_binocularViewValid || smoothingMs <= 0.f)
-			m_binocularViewRotation = headRotation;
-		else
-		{
-			float blend = 1.f - expf(-gEnv->pTimer->GetRealFrameTime() * 1000.f / smoothingMs);
-			m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, headRotation, blend);
-		}
-		m_binocularViewValid = true;
-	}
+	const bool active = gVRRenderer->AreBinocularsActive() && gXR->ArePosesValid();
+	if (active && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+		UpdateBinocularProjection();
 	else
-		m_binocularViewValid = false;
+	{
+		// Cinematic binoculars keep their original constant-rate rotation filter.
+		if (active && g_pGame->GetIGameFramework()->GetIViewSystem()->IsPlayingCutScene())
+		{
+			const Matrix34 left = gXR->GetRenderEyeTransform(0);
+			const Matrix34 right = gXR->GetRenderEyeTransform(1);
+			UpdateBinocularPose(Quat::CreateSlerp(Quat(left), Quat(right), 0.5f),
+				0.5f * (left.GetTranslation() + right.GetTranslation()), GetBinocularZoomScale(), 0.f);
+		}
+		else
+			m_binocularViewValid = false;
+		m_binocularInverseDepth = 0.f;
+	}
 	m_prevViewYaw = m_updatedViewYaw;
 }
 
@@ -220,11 +290,11 @@ void VRManager::CaptureHUD()
 
 	// mirror the current eye texture to the backbuffer
 	int mirrorEye = g_pGameCVars->vr_mirror_eye == 1 ? 1 : 0;
-	RectF bounds = GetEffectiveRenderLimits(mirrorEye);
-	if (!g_pGameCVars->vr_enable_frustum_tweaks)
-		bounds = RectF();
-
-	if (gVRRenderer->GetRenderMode() != RM_2D)
+	const VRRenderMode mode = gVRRenderer->GetRenderMode();
+	RectF bounds;
+	if (mode == RM_VR && g_pGameCVars->vr_enable_frustum_tweaks)
+		bounds = GetEffectiveRenderLimits(mirrorEye);
+	if (mode != RM_2D)
 		gVRRenderUtils->CopyEyeToScreenMirror(m_eyeViews[mirrorEye].Get(), bounds);
 }
 
@@ -267,9 +337,10 @@ void VRManager::FinishFrame(bool didRenderThisFrame)
 	ReleaseTextureSync(m_eyeTextures[1].Get(), 1);
 	AcquireTextureSync(m_eyeTextures11[0].Get(), 1);
 	AcquireTextureSync(m_eyeTextures11[1].Get(), 1);
-	// game is currently using symmetric projection, we need to cut off the texture accordingly
-	RectF leftBounds = GetEffectiveRenderLimits(0);
-	RectF rightBounds = GetEffectiveRenderLimits(1);
+	// Binoculars submit the full image with their own off-axis projection.
+	const bool crop = gVRRenderer->GetRenderMode() == RM_VR;
+	RectF leftBounds = crop ? GetEffectiveRenderLimits(0) : RectF();
+	RectF rightBounds = crop ? GetEffectiveRenderLimits(1) : RectF();
 	gXR->SubmitEyes(m_eyeTextures11[0].Get(), leftBounds, m_eyeTextures11[1].Get(), rightBounds);
 	ReleaseTextureSync(m_eyeTextures11[0].Get(), 0);
 	ReleaseTextureSync(m_eyeTextures11[1].Get(), 0);
@@ -361,6 +432,13 @@ void VRManager::ModifyViewCamera(int eye, CCamera& cam)
 
 	cam.SetMatrix(viewMat);
 
+	if (gVRRenderer->AreBinocularsActive() && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+	{
+		const Vec2i size = GetRenderSize();
+		cam.SetFrustum(size.x, size.y, m_binocularProjection.verticalFov, cam.GetNearPlane(), cam.GetFarPlane());
+		return;
+	}
+
 	// we don't have obvious access to the projection matrix, and the camera code is written with symmetric projection in mind
 	// for now, set up a symmetric FOV and cut off parts of the image during submission
 	float tanl, tanr, tant, tanb;
@@ -401,6 +479,8 @@ void VRManager::ModifyViewForBinoculars(SViewParams& view)
 	Matrix34 rightEye = GetBaseVRTransform(true) * GetBinocularEyeTransform(1);
 	view.rotation = Quat::CreateSlerp(Quat(head), Quat(rightEye), 0.5f);
 	view.position = (head.GetTranslation() + rightEye.GetTranslation()) * 0.5f;
+	if (gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+		view.fov = m_binocularProjection.verticalFov;
 }
 
 void VRManager::ModifyCameraFor2D(CCamera& cam)
@@ -768,16 +848,103 @@ Matrix34 VRManager::GetEyeTransform(int eye) const
 	return Matrix34::CreateRotationXYZ(angles, position);
 }
 
+void VRManager::UpdateBinocularProjection()
+{
+	// Both eye passes, the reticle and the compositor must agree on one sample.
+	const Vec2i size = GetRenderSize();
+	const float aspect = float(size.x) / size.y;
+	const float zoomScale = GetBinocularZoomScale();
+	const Matrix34 eyes[2] = { gXR->GetRenderEyeTransform(0), gXR->GetRenderEyeTransform(1) };
+	const Vec3 center = 0.5f * (eyes[0].GetTranslation() + eyes[1].GetTranslation());
+	const Quat head = Quat::CreateSlerp(Quat(eyes[0]), Quat(eyes[1]), 0.5f);
+	const float halfIPD = (eyes[1].GetTranslation() - center).GetLength();
+	BinocularProjection& optics = m_binocularProjection;
+	UpdateBinocularPose(head, center, zoomScale, clamp_tpl(g_pGameCVars->vr_binocular_hold_deg, 0.f, 0.25f));
+	const Matrix34 aim = GetBaseVRTransform(true) * GetBinocularCenterTransform();
+	const Vec3 origin = aim.GetTranslation();
+	const Vec3 forward = aim.GetColumn1();
+	CPlayer* player = GetLocalPlayer();
+	IPhysicalEntity* skip = player ? player->GetEntity()->GetPhysics() : nullptr;
+	ray_hit hit;
+	const bool found = gEnv->pPhysicalWorld->RayWorldIntersection(origin, 300.f * forward,
+		ent_all, 13 & rwi_pierceability_mask, &hit, 1, &skip, skip ? 1 : 0) != 0;
+	// Set the scene's disparity offset from zoom alone. Aiming at another
+	// object must not pull the entire landscape closer to the viewer.
+	const float nearLimit = clamp_tpl(g_pGameCVars->vr_binocular_distance, 1.f, 20.f);
+	const float horizon8x = clamp_tpl(g_pGameCVars->vr_binocular_horizon, 24.f, 80.f);
+	const float zoomFraction = clamp_tpl((1.f / zoomScale - 1.f) / 7.f, 0.f, 1.f);
+	const float baseHorizon = max(1.f / 80.f, zoomFraction / horizon8x);
+	const float depthScale = clamp_tpl(g_pGameCVars->vr_binocular_depth, 0.f, 1.f);
+	// Compress stereo around the tested 60-70 m viewing range. Restore the
+	// disparity removed at 64 m so toggling reduction leaves that target in place.
+	// Use a fixed reference to keep the landscape independent of the aiming ray.
+	const float referenceRange = 64.f;
+	const float reduction = g_pGameCVars->vr_binocular_zoom_reduction ? 0.5f * zoomFraction : 0.f;
+	const float referenceDisparity = min(depthScale / referenceRange, 1.f / nearLimit - baseHorizon);
+	const float horizon = baseHorizon + reduction * referenceDisparity;
+	const float inverseRange = found && hit.dist > 0.f ? 1.f / max(0.01f, hit.dist) : 0.f;
+	// Apply the same effective depth to camera separation and the reticle.
+	const float available = 1.f / nearLimit - horizon;
+	const float strength = min(depthScale * (1.f - reduction), available / max(available, inverseRange));
+	optics.eyeOffset = halfIPD * strength * zoomScale;
+
+	// Follow the projected target with the HUD. Only the reticle depth is filtered.
+	const float target = horizon + strength * inverseRange;
+	const float blend = 1.f - expf(-gEnv->pTimer->GetRealFrameTime() / 0.15f);
+	if (m_binocularInverseDepth == 0.f)
+		m_binocularInverseDepth = target;
+	else
+		m_binocularInverseDepth += (target - m_binocularInverseDepth) * blend;
+	optics.distance = 1.f / m_binocularInverseDepth;
+	optics.height = optics.distance / aspect;
+	optics.hudPose = Matrix34::Create(Vec3(1.f, 1.f, 1.f), head, center + head.GetColumn1() * optics.distance);
+
+	float halfHeight = 0.f;
+	for (int eye = 0; eye < 2; ++eye)
+	{
+		// Cancel HUD motion in the scene projection, retaining the per-eye
+		// alignment and the constant horizon disparity during focus transitions.
+		const Vec3 dot = head.GetInverted() * (optics.hudPose.GetTranslation() - eyes[eye].GetTranslation());
+		const float correction = (eye ? halfIPD : -halfIPD) * (m_binocularInverseDepth - horizon);
+		optics.centerTan[eye] = Vec2(dot.x / dot.y + correction, dot.z / dot.y);
+
+		// Fit every corner of the native (possibly canted) frustum in the common
+		// orientation. Reserve the full shift range so focusing never changes zoom.
+		float l, r, t, b;
+		gXR->GetFov(eye, l, r, t, b);
+		const Quat relative = head.GetInverted() * Quat(eyes[eye]);
+		for (int corner = 0; corner < 4; ++corner)
+		{
+			const Vec3 ray = relative * Vec3((corner & 1) ? r : l, 1.f, (corner & 2) ? t : b);
+			const float depth = max(0.01f, ray.y);
+			const float x = fabsf(ray.x / depth) + 2.f * halfIPD / nearLimit;
+			const float y = fabsf(ray.z / depth) + halfIPD / nearLimit;
+			halfHeight = max(halfHeight, max(x / aspect, y));
+		}
+	}
+	halfHeight *= 1.03f; // small margin for late head rotation
+	optics.halfFovTan = Vec2(halfHeight * aspect, halfHeight);
+	optics.verticalFov = 2.f * atanf(halfHeight * zoomScale);
+}
+
 Matrix34 VRManager::GetBinocularEyeTransform(int eye) const
 {
+	if (m_binocularViewValid && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+	{
+		Matrix34 view = GetBinocularCenterTransform();
+		const float offset = eye == 0 ? -m_binocularProjection.eyeOffset : m_binocularProjection.eyeOffset;
+		view.SetTranslation(view.GetTranslation() + view.GetColumn0() * offset);
+		return view;
+	}
+
 	Matrix34 left = GetEyeTransform(0);
 	Matrix34 right = GetEyeTransform(1);
 	Matrix34 result = eye == 0 ? left : right;
 	Vec3 center = (left.GetTranslation() + right.GetTranslation()) * 0.5f;
 	Quat headRotation = Quat::CreateSlerp(Quat(left), Quat(right), 0.5f);
-	Quat rotationOffset(IDENTITY);
-	if (m_binocularViewValid && g_pGameCVars->vr_binocular_smoothing_ms > 0.f)
-		rotationOffset = m_binocularViewRotation * headRotation.GetInverted();
+	const Quat rotationOffset = m_binocularViewValid
+		? Quat(GetReferenceTransform()) * m_binocularViewRotation * headRotation.GetInverted()
+		: Quat(IDENTITY);
 
 	// Scale the stereo baseline with the projection so that magnification
 	// preserves the approximate apparent depth of objects.
@@ -843,6 +1010,12 @@ void VRManager::Update()
 	{
 		if (g_pGame->GetIGameFramework()->GetIViewSystem()->IsPlayingCutScene())
 			SetHudInFrontOfPlayer();
+		else if (gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+		{
+			SetHudAttachedToHead(m_binocularProjection.distance);
+			if (g_pGameCVars->vr_binocular_hide_overlay && g_pGame->GetHUD() && !g_pGame->GetHUD()->GetModalHUD())
+				gXR->SetHudVisibility(false);
+		}
 		else
 			SetHudAttachedToHead(20.f);
 	}
@@ -865,6 +1038,7 @@ bool VRManager::RecalibrateView()
 	if (!gXR->ArePosesValid())
 		return false;
 
+	m_binocularViewValid = false;
 	Matrix34 hmdTransform = Matrix34(gXR->GetHmdTransform());
 
 	m_referencePosition = hmdTransform.GetTranslation();

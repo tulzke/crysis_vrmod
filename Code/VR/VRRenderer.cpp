@@ -168,7 +168,7 @@ void VRRenderer::Render(SystemRenderFunc renderFunc, ISystem* pSystem)
 		CCamera cam = m_originalViewCamera;
 		gVR->ModifyCameraFor2D(cam);
 		pSystem->SetViewCamera(cam);
-		// for things like the binoculars, we skip the stereo rendering and instead render to the 2D screen
+		// Render the scene directly into the HUD for 2D cinema.
 		renderFunc(pSystem);
 		pSystem->SetViewCamera(m_originalViewCamera);
 	}
@@ -182,7 +182,12 @@ bool VRRenderer::OnPrePresent(IDXGISwapChain *swapChain)
 
 	if (SAFE_MENU_FUNC_RET(IsMenuActive()) && !SAFE_MENU_FUNC_RET(IsLoadingScreenActive()))
 	{
-		m_gui.Render();
+		m_gui.Render(false);
+	}
+	else if (m_didRenderThisFrame && m_binocularsActive && GetRenderMode() == RM_BINOCULARS
+		&& gXR->IsHudVisible() && g_pGameCVars->vr_binocular_dot_size > 0.f)
+	{
+		m_gui.Render(true);
 	}
 
 	gVR->SetSwapChain(swapChain);
@@ -266,7 +271,12 @@ bool VRRenderer::ShouldRenderVR() const
 VRRenderMode VRRenderer::GetRenderMode() const
 {
 	if (ShouldRenderVR())
+	{
+		if (m_binocularsActive && gXR->ArePosesValid() && !SAFE_MENU_FUNC_RET(IsMenuActive()) && !gEnv->pConsole->IsOpened()
+			&& !g_pGame->GetIGameFramework()->GetIViewSystem()->IsPlayingCutScene())
+			return RM_BINOCULARS;
 		return RM_VR;
+	}
 
 	if (m_binocularsActive)
 		return RM_2D;
@@ -301,7 +311,7 @@ void VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* 
 	}
 
 	CCamera eyeCam = m_originalViewCamera;
-	if (renderMode == RM_VR)
+	if (renderMode == RM_VR || renderMode == RM_BINOCULARS)
 	{
 		gVR->ModifyViewCamera(eye, eyeCam);
 		float fov = eyeCam.GetFov();

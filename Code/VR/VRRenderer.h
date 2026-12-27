@@ -12,6 +12,7 @@ enum VRRenderMode
 	RM_VR,
 	RM_2D,
 	RM_3D,
+	RM_BINOCULARS,
 };
 
 class VRRenderer : public CHUD::IHUDListener
