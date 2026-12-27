@@ -65,6 +65,9 @@ struct CShotgun::SliderBack
 
 void CShotgun::StartReload(int zoomed)
 {
+	if (m_pWeapon->UsesVRManualReload(this))
+		return;
+
 	//If reload was broken to shoot, do not start a reload before shooting
 	if(m_break_reload)
 		return;
@@ -216,8 +219,71 @@ void CShotgun::EndReload(int zoomed)
 
 }
 
+bool CShotgun::CanInsertVRShell() const
+{
+	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->IsServer()
+		|| m_pWeapon->GetVRPump().position > 0.f || m_pWeapon->IsBusy() || m_pWeapon->IsSwitchingFireMode())
+		return false;
+	const int inTube = GetAmmoCount() - (m_pWeapon->HasVRChamberedRound(*this) ? 1 : 0);
+	return inTube < GetClipSize() && m_pWeapon->GetInventoryAmmoCount(m_fireparams.ammo_type_class) > 0;
+}
+
+bool CShotgun::InsertVRShell()
+{
+	if (!CanInsertVRShell())
+		return false;
+
+	// An empty chamber must stay empty when the first shell enters the tube.
+	const bool chambered = m_pWeapon->HasVRChamberedRound(*this);
+	IEntityClass* ammo = GetAmmoType();
+	if (!g_pGameCVars->i_unlimitedammo
+		&& !m_pWeapon->SetVRReserveAmmo(ammo, m_pWeapon->GetInventoryAmmoCount(ammo) - 1))
+		return false;
+	const EntityId owner = m_pWeapon->GetOwnerId();
+	m_pWeapon->OnStartReload(owner, ammo);
+	m_pWeapon->SetVRChamberEmpty(!chambered);
+	m_pWeapon->SetAmmoCount(ammo, GetAmmoCount() + 1);
+	m_emptyclip = false;
+	m_pWeapon->OnEndReload(owner, ammo);
+	m_pWeapon->SendEndReload();
+	return true;
+}
+
+void CShotgun::ReachVRPumpRear()
+{
+	SVRShotgunPump& pump = m_pWeapon->GetVRPump();
+	if (pump.reachedRear)
+		return;
+	pump.reachedRear = true;
+	if (pump.spent)
+	{
+		// The shot already consumed this shell.
+		pump.spent = false;
+		RejectEffect();
+	}
+	else
+		EjectVRRound();
+	m_pWeapon->SetVRChamberEmpty(true);
+}
+
+void CShotgun::CloseVRPump()
+{
+	SVRShotgunPump& pump = m_pWeapon->GetVRPump();
+	if (pump.reachedRear && pump.position == 0.f)
+	{
+		pump.reachedRear = false;
+		FeedVRRound();
+		// The vanilla cooldown includes the automatic pumping animation.
+		m_next_shot = 0.f;
+	}
+}
+
 bool CShotgun::CanFire(bool considerAmmo) const
 {
+	if (m_pWeapon->UsesVRManualReload(this) && (m_pWeapon->GetVRPump().position > 0.f
+		|| (considerAmmo && !m_pWeapon->HasVRChamberedRound(*this))))
+		return false;
+
 	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
 		return false;
 
@@ -294,8 +360,9 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 	m_pWeapon->AssistAiming();
 
 	const char *action = m_actions.fire_cock.c_str();
-	bool zoomedCock = m_fireparams.unzoomed_cock && m_pWeapon->IsZoomed() && (ammoCount != 1);
-	if (ammoCount == 1 || zoomedCock)
+	const bool manual = m_pWeapon->UsesVRManualReload(this);
+	bool zoomedCock = !manual && m_fireparams.unzoomed_cock && m_pWeapon->IsZoomed() && (ammoCount != 1);
+	if (manual || ammoCount == 1 || zoomedCock)
 		action = m_actions.fire.c_str();
 
 	m_pWeapon->PlayAction(action, 0, false, CItem::eIPAF_Default|CItem::eIPAF_RestartAnimation|CItem::eIPAF_CleanBlending);
@@ -344,7 +411,13 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 		g_pGame->GetIGameFramework()->GetIGameplayRecorder()->Event(m_pWeapon->GetOwner(), GameplayEvent(eGE_WeaponShot, ammo->GetName(), m_shotgunparams.pellets, (void *)m_pWeapon->GetEntityId()));
 
 	MuzzleFlashEffect(true);
-	RejectEffect();
+	if (manual)
+	{
+		m_pWeapon->SetVRChamberEmpty(true);
+		m_pWeapon->GetVRPump().spent = true;
+	}
+	else
+		RejectEffect();
 
 	m_fired = true;
 	m_next_shot += m_next_shot_dt;
@@ -404,7 +477,7 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 	if (OutOfAmmo())
 	{
 		m_pWeapon->OnOutOfAmmo(ammo);
-		if (autoreload)
+		if (autoreload && !manual)
 		{
 			m_pWeapon->GetScheduler()->TimerAction(m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson), CSchedulerAction<ScheduleReload>::Create(m_pWeapon), false);
 		}

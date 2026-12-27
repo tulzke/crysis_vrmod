@@ -575,14 +575,14 @@ bool CWeapon::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile
 }
 
 //------------------------------------------------------------------------
-void CWeapon::FullSerialize( TSerialize ser )
+void CWeapon::SerializeVRReload(TSerialize ser)
 {
-	CItem::FullSerialize(ser);
-
 	if (ser.IsReading())
 	{
+		m_vrPump = SVRShotgunPump{};
 		m_vrMagazineSeated = true;
 		m_vrChamberEmpty = false;
+		m_vrSlideLocked = false;
 	}
 	if (ser.BeginOptionalGroup("VRManualReload", !m_vrMagazineSeated || m_vrChamberEmpty))
 	{
@@ -590,6 +590,24 @@ void CWeapon::FullSerialize( TSerialize ser )
 		ser.Value("chamberEmpty", m_vrChamberEmpty);
 		ser.EndGroup();
 	}
+	if (ser.BeginOptionalGroup("VRPistolSlide", m_vrSlideLocked))
+	{
+		ser.Value("locked", m_vrSlideLocked);
+		ser.EndGroup();
+	}
+	if (ser.BeginOptionalGroup("VRShotgunPump", m_vrPump.position > 0.f || m_vrPump.spent || m_vrPump.reachedRear))
+	{
+		ser.Value("position", m_vrPump.position);
+		ser.Value("reachedRear", m_vrPump.reachedRear);
+		ser.Value("spent", m_vrPump.spent);
+		ser.EndGroup();
+	}
+}
+
+void CWeapon::FullSerialize( TSerialize ser )
+{
+	CItem::FullSerialize(ser);
+	SerializeVRReload(ser);
 
 	ser.BeginGroup("WeaponAmmo");
 	if(ser.IsReading())
@@ -766,6 +784,7 @@ void CWeapon::PostSerialize()
 void CWeapon::SerializeLTL(TSerialize ser)
 {
 	CItem::SerializeLTL(ser);
+	SerializeVRReload(ser);
 
 	ser.BeginGroup("WeaponAmmo");
 	if(ser.IsReading())
@@ -1770,13 +1789,21 @@ bool CWeapon::UsesVRManualReload(const IFireMode* mode) const
 		return false;
 
 	const char* weapon = GetEntity()->GetClass()->GetName();
-	if (strcmp(weapon, "SCAR") != 0 && strcmp(weapon, "FY71") != 0)
-		return false;
-
 	if (!mode)
 		mode = m_fm;
-	return mode && mode == m_fm
+	if (!mode || mode != m_fm)
+		return false;
+	if (GetEntity()->GetClass() == CItem::sSOCOMClass)
+		return mode == GetFireMode("Single") || mode == GetFireMode("Burst");
+	if (strcmp(weapon, "Shotgun") == 0)
+		return mode == GetFireMode("Shotgun") || mode == GetFireMode("Narrow");
+	return (strcmp(weapon, "SCAR") == 0 || strcmp(weapon, "FY71") == 0)
 		&& (mode == GetFireMode("Single") || mode == GetFireMode("Rapid"));
+}
+
+bool CWeapon::UsesVRPump() const
+{
+	return strcmp(GetEntity()->GetClass()->GetName(), "Shotgun") == 0 && UsesVRManualReload();
 }
 
 bool CWeapon::HasVRChamberedRound(const IFireMode& mode) const
@@ -3908,6 +3935,7 @@ void CWeapon::PostProcessArms()
 
 	if (pistolHand >= 0)
 	{
+		gVR->PostProcessManualReload(*this, *character);
 		gVR->CalcWeaponArmIK(pistolHand, skeleton, this);
 		const int other = 1 - pistolHand;
 		if (gVR->GetHeldPistol(other))

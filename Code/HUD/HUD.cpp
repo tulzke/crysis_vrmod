@@ -5172,6 +5172,7 @@ void CHUD::UpdatePlayerAmmo()
 		int ammo = 0;
 		int clipSize = 0;
 		int restAmmo = 0;
+		ChamberDisplay chamber = ChamberDisplay::Default;
 		CryFixedStringT<128> grenadeType;
 		int grenades = 0;
 
@@ -5194,6 +5195,9 @@ void CHUD::UpdatePlayerAmmo()
 									{
 										ammo += fireMode->GetAmmoCount();
 										clipSize += fireMode->GetClipSize();
+										// The shared number is red only if neither pistol can fire.
+										if (pistol->UsesVRManualReload(fireMode) && chamber != ChamberDisplay::Loaded)
+											chamber = pistol->HasVRChamberedRound(*fireMode) ? ChamberDisplay::Loaded : ChamberDisplay::Empty;
 									}
 						}
 						else
@@ -5206,6 +5210,8 @@ void CHUD::UpdatePlayerAmmo()
 										ammo += pSlaveFM->GetAmmoCount();
 						}
 						restAmmo = pPlayer->GetInventory()->GetAmmoCount(pFM->GetAmmoType());
+						if (!gVR->UsesIndependentPistolGrip(*pWeapon) && pWeapon->UsesVRManualReload(pFM))
+							chamber = pWeapon->HasVRChamberedRound(*pFM) ? ChamberDisplay::Loaded : ChamberDisplay::Empty;
 
 						if(pFM->CanOverheat())
 						{
@@ -5243,11 +5249,29 @@ void CHUD::UpdatePlayerAmmo()
 			m_animPlayerStats.Invoke("setAmmoMode", 0);
 		}
 
-		if(m_playerAmmo != ammo || m_playerClipSize != clipSize || m_playerRestAmmo != restAmmo || 
+		// Chambering a round does not change the total ammo count.
+		if(m_chamberDisplay != chamber || m_playerAmmo != ammo || m_playerClipSize != clipSize || m_playerRestAmmo != restAmmo ||
 			m_iGrenadeAmmo != grenades || grenadeType.compare(m_sGrenadeType) != 0)
 		{
-			SFlashVarValue args[7] = {0, ammo, clipSize, restAmmo, grenades, grenadeType.c_str(), true};
+			// Player.setAmmo picks red when ammo <= clipSize / 3. Let Flash
+			// choose the frames itself, including when it replays cached ammo.
+			// Only the display threshold changes, never the weapon or reserve.
+			int hudClipSize = clipSize;
+			if (chamber == ChamberDisplay::Empty)
+				hudClipSize = max(clipSize, 3 * ammo);
+			else if (chamber == ChamberDisplay::Loaded)
+				hudClipSize = min(clipSize, 3 * ammo - 1);
+
+			SFlashVarValue args[7] = {0, ammo, hudClipSize, restAmmo, grenades, grenadeType.c_str(), true};
 			m_animPlayerStats.Invoke("setAmmo", args, 7);
+
+			// Flash also uses this argument to show the hundreds and tens.
+			if ((hudClipSize > 100) != (clipSize > 100))
+				m_animPlayerStats.SetVariable("Root.Player.AmmoTexts.PrimaryAmmo.ObjNumber1._visible", SFlashVarValue(clipSize > 100));
+			if ((hudClipSize > 9) != (clipSize > 9))
+				m_animPlayerStats.SetVariable("Root.Player.AmmoTexts.PrimaryAmmo.ObjNumber2._visible", SFlashVarValue(clipSize > 9));
+
+			m_chamberDisplay = chamber;
 			m_playerAmmo = ammo;
 			m_playerClipSize = clipSize;
 			m_playerRestAmmo = restAmmo;

@@ -46,6 +46,10 @@ public:
 	virtual bool CanCancelReload() { return false; };
 
 	virtual bool CanFire(bool considerAmmo) const;
+	bool CanInsertVRShell() const;
+	bool InsertVRShell();
+	void ReachVRPumpRear();
+	void CloseVRPump();
 
 	virtual bool Shoot(bool resetAnimation, bool autoreload = true , bool noSound = false );
 	virtual void NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, const Vec3 &hit, float extra, int ph);

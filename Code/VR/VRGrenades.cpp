@@ -636,6 +636,7 @@ void VRManager::UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& 
 	if (!useMeshPivot)
 		modelTransform.AddTranslation(-transform.TransformVector(entity->GetStatObj(0)->GetAABB().GetCenter()));
 	entity->SetWorldTM(modelTransform);
+	SyncEquipmentCloak(*entity, GetLocalPlayer());
 	if (entity->IsHidden())
 		entity->Hide(false);
 }

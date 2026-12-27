@@ -98,6 +98,9 @@ void VRManager::Shutdown()
 	m_reloadMagazineModel = m_reloadPouchModel = m_droppedReloadMagazine = 0;
 	for (auto& rig : m_reloadRigs)
 		rig = ReloadRig{};
+	m_shotgunRig = ShotgunRig{};
+	m_pistolRig = PistolRig{};
+	m_shotgunGrip = ShotgunGrip{};
 	m_manualReload = ReloadInteraction{};
 	m_rightPistolSupportCharacter = nullptr;
 	m_rightPistolSupportReady = false;
@@ -1116,7 +1119,7 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		Quat rotDiff = target.q * origHandRot.GetInverted();
 		shoulderJoint.q = rotDiff * shoulderJoint.q;
 	}
-	else if (weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
+	else if (pistolHand < 0 && weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
 	{
 		// The rifle has one first-person rig. Place the opposite wrist at its stock contact point.
 		const int source = skeleton->GetJointIDByName(side == 0 ? "hand_R" : "hand_L");
@@ -1172,7 +1175,7 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 
 	if (ApplyManualReloadFingers(*weapon, side, *skeleton))
 		return;
-	if (!handDetached && weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
+	if (pistolHand < 0 && !handDetached && weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
 		ApplyMirroredHandFingers(1 - side, *skeleton, *skeleton);
 
 	const bool holdingGrenade = IsHoldingGrenade(side);
@@ -1360,6 +1363,9 @@ void VRManager::StowPistol(CPlayer* player, int side)
 	CWeapon* weapon = player && itemId ? player->GetWeapon(itemId) : nullptr;
 	if (weapon && weapon->GetOwnerId() != player->GetEntityId())
 		weapon = nullptr;
+	m_pistolDrops[side] = PistolDrop{};
+	if (itemId && m_manualReload.weapon == itemId)
+		CancelManualReload();
 	m_weaponEquipment.Unequip(side, weapon);
 	if (weapon && weapon->GetOwnerId() == player->GetEntityId())
 		weapon->StopVRPistolFire();
@@ -1603,6 +1609,26 @@ void VRManager::DetachOffHandFromWeapon()
 	if (m_mainHandReleased)
 		m_grippedWeapon = 0;
 	m_mainHandReleased = false;
+}
+
+// Standalone VR props do not receive CItem::CloakSync. Match the suit
+// immediately, including when a hidden model comes back into use mid-cloak.
+// A released prop no longer has an owner. Leave other material layers alone.
+void VRManager::SyncEquipmentCloak(IEntity& model, CPlayer* owner)
+{
+	auto* target = static_cast<IEntityRenderProxy*>(model.GetProxy(ENTITY_PROXY_RENDER));
+	if (!target)
+		return;
+	auto* source = owner ? static_cast<IEntityRenderProxy*>(owner->GetEntity()->GetProxy(ENTITY_PROXY_RENDER)) : nullptr;
+	const bool cloaked = source && (source->GetMaterialLayersMask() & MTL_LAYER_CLOAK);
+	const uint8 mask = target->GetMaterialLayersMask();
+	const uint32 blend = target->GetMaterialLayersBlend();
+	const uint8 nextMask = cloaked ? mask | MTL_LAYER_CLOAK : mask & ~MTL_LAYER_CLOAK;
+	const uint32 nextBlend = cloaked ? blend | MTL_LAYER_BLEND_CLOAK : blend & ~MTL_LAYER_BLEND_CLOAK;
+	if (nextMask != mask)
+		target->SetMaterialLayersMask(nextMask);
+	if (nextBlend != blend)
+		target->SetMaterialLayersBlend(nextBlend);
 }
 
 CPlayer* VRManager::GetLocalPlayer() const

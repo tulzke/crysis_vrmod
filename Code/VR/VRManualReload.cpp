@@ -56,15 +56,6 @@ namespace
 			"Sounds/weapons:fy71:fy71_reload_05_cockfwd" }
 	};
 
-	// First-person one-shots from each rifle's reload_chamberempty_01 events.
-	void PlayReloadSound(CWeapon& weapon, const char* event)
-	{
-		if (!event || !g_pGameCVars->i_soundeffects || !weapon.IsSoundEnabled())
-			return;
-		if (IEntitySoundProxy* proxy = weapon.GetSoundProxy(true))
-			proxy->PlaySound(event, Vec3(ZERO), FORWARD_DIRECTION, FLAG_SOUND_2D, eSoundSemantic_Weapon);
-	}
-
 	const char* BoltStrokeSound(const ReloadProfile& profile, float distance, float& extreme, bool& pulling)
 	{
 		// The bank has separate back and forward one-shots. Require actual
@@ -90,25 +81,6 @@ namespace
 	int FindReloadJoint(ISkeletonPose& pose, const char* name)
 	{
 		return name ? pose.GetJointIDByName(name) : -1;
-	}
-
-	QuatT WristRelativeTo(ISkeletonPose& pose, const QuatT& part, int sourceSide, int targetSide)
-	{
-		const int source = FindReloadJoint(pose, sourceSide == 0 ? "hand_L" : "hand_R");
-		const int target = FindReloadJoint(pose, targetSide == 0 ? "hand_L" : "hand_R");
-		QuatT wrist = pose.GetAbsJointByID(source);
-		if (targetSide != sourceSide)
-		{
-			const Quat delta = wrist.q * pose.GetDefaultAbsJointByID(source).q.GetInverted();
-			wrist.q = Quat(delta.w, delta.v.x, -delta.v.y, -delta.v.z) * pose.GetDefaultAbsJointByID(target).q;
-			wrist.t.x = 2.f * part.t.x - wrist.t.x;
-		}
-		return part.GetInverted() * wrist;
-	}
-
-	void ReloadPulse(int side, float amplitude)
-	{
-		gXR->GetInput()->SendHapticEvent(side == 0 ? LEFT_HAND : RIGHT_HAND, 0.035f, amplitude);
 	}
 
 	constexpr float feedCutoffDepth = 0.001f;
@@ -256,6 +228,33 @@ namespace
 			clamp_tpl(local.z, bounds.min.z, bounds.max.z));
 		return local.GetDistance(nearest);
 	}
+}
+
+void VRManager::PlayReloadSound(CWeapon& weapon, const char* event)
+{
+	if (!event || !g_pGameCVars->i_soundeffects || !weapon.IsSoundEnabled())
+		return;
+	if (IEntitySoundProxy* proxy = weapon.GetSoundProxy(true))
+		proxy->PlaySound(event, Vec3(ZERO), FORWARD_DIRECTION, FLAG_SOUND_2D, eSoundSemantic_Weapon);
+}
+
+void VRManager::ReloadPulse(int side, float amplitude)
+{
+	gXR->GetInput()->SendHapticEvent(side == 0 ? LEFT_HAND : RIGHT_HAND, 0.035f, amplitude);
+}
+
+QuatT VRManager::WristRelativeTo(ISkeletonPose& pose, const QuatT& part, int sourceSide, int targetSide)
+{
+	const int source = FindReloadJoint(pose, sourceSide == 0 ? "hand_L" : "hand_R");
+	const int target = FindReloadJoint(pose, targetSide == 0 ? "hand_L" : "hand_R");
+	QuatT wrist = pose.GetAbsJointByID(source);
+	if (targetSide != sourceSide)
+	{
+		const Quat delta = wrist.q * pose.GetDefaultAbsJointByID(source).q.GetInverted();
+		wrist.q = Quat(delta.w, delta.v.x, -delta.v.y, -delta.v.z) * pose.GetDefaultAbsJointByID(target).q;
+		wrist.t.x = 2.f * part.t.x - wrist.t.x;
+	}
+	return part.GetInverted() * wrist;
 }
 
 VRManager::ReloadRig* VRManager::GetReloadRig(CWeapon& weapon)
@@ -531,6 +530,7 @@ IEntity* VRManager::UpdateReloadMagazineModel(EntityId& id, const char* mesh, co
 	if (center)
 		transform.AddTranslation(-world.TransformVector(entity->GetStatObj(0)->GetAABB().GetCenter()));
 	entity->SetWorldTM(transform);
+	SyncEquipmentCloak(*entity, GetLocalPlayer());
 	if (entity->IsHidden())
 		entity->Hide(false);
 	return entity;
@@ -538,11 +538,22 @@ IEntity* VRManager::UpdateReloadMagazineModel(EntityId& id, const char* mesh, co
 
 void VRManager::CancelManualReload()
 {
+	m_shotgunGrip = ShotgunGrip{};
+	m_shotgunRig.displayWeapon = 0;
+	m_shotgunRig.pumpHandWeapon = 0;
+	m_pistolRig.displayWeapon = 0;
 	m_manualReload = ReloadInteraction{};
-	if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_reloadMagazineModel))
-		entity->Hide(true);
-	if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_reloadPouchModel))
-		entity->Hide(true);
+	HideRifleReloadModels();
+}
+
+void VRManager::HideRifleReloadModels()
+{
+	for (EntityId id : {m_reloadMagazineModel, m_reloadPouchModel})
+	{
+		IEntity* entity = gEnv->pEntitySystem->GetEntity(id);
+		if (entity && !entity->IsHidden())
+			entity->Hide(true);
+	}
 }
 
 void VRManager::DropReloadMagazine(const Vec3& velocity)
@@ -555,6 +566,7 @@ void VRManager::DropReloadMagazine(const Vec3& velocity)
 	m_reloadMagazineModel = 0;
 	if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_droppedReloadMagazine))
 	{
+		SyncEquipmentCloak(*entity, nullptr);
 		entity->SetSlotFlags(0, entity->GetSlotFlags(0) & ~ENTITY_SLOT_RENDER_NEAREST);
 		entity->Hide(false);
 	}
@@ -588,18 +600,39 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 	UpdateDroppedReloadMagazine();
 	auto& interaction = m_manualReload;
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
-	ReloadRig* rig = weapon && weapon->UsesVRManualReload() && weapon->IsSelected()
-		? GetReloadRig(*weapon) : nullptr;
+	const bool active = weapon && weapon->UsesVRManualReload() && weapon->IsSelected();
+	const bool shotgun = active && weapon->UsesVRPump();
+	const bool pistol = active && UsesIndependentPistolGrip(*weapon);
+	ReloadRig* rig = active && !shotgun && !pistol ? GetReloadRig(*weapon) : nullptr;
 	for (auto& other : m_reloadRigs)
 		if (!weapon || &other != rig || other.ejectWeapon != weapon->GetEntityId())
 			other.ejectWeapon = 0;
-	if (!rig || !player->CanUseVRWeaponSlots() || !gXR->ArePosesValid() || !gVRRenderer->ShouldRenderVR()
+	if ((!rig && !shotgun && !pistol) || !player->CanUseVRWeaponSlots() || !gXR->ArePosesValid() || !gVRRenderer->ShouldRenderVR()
 		|| gEnv->pConsole->IsOpened() || weapon->IsModifying())
 	{
 		CancelManualReload();
 		return;
 	}
 
+	// Shotguns and pistols use their own skinned parts, even when there
+	// was no active reload gesture to cancel on the previous rifle.
+	if (!rig)
+		HideRifleReloadModels();
+	if (pistol)
+	{
+		if (m_shotgunGrip.weapon || m_shotgunRig.displayWeapon || (interaction.weapon && GetPistolHand(interaction.weapon) < 0))
+			CancelManualReload();
+		UpdatePistolReload(down, pressed, valid);
+		return;
+	}
+	m_pistolRig.displayWeapon = 0;
+	if (shotgun)
+	{
+		UpdateShotgunReload(*weapon, down, pressed, valid);
+		return;
+	}
+	m_shotgunGrip = ShotgunGrip{};
+	m_shotgunRig.displayWeapon = 0;
 	auto* mode = static_cast<CSingle*>(weapon->GetFireMode(weapon->GetCurrentFireMode()));
 	const int profileIndex = GetProfileIndex(*weapon);
 	const ReloadProfile& profile = profiles[profileIndex];
@@ -1018,6 +1051,17 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 
 void VRManager::PostProcessManualReload(CWeapon& weapon, ICharacterInstance& character)
 {
+	if (UsesIndependentPistolGrip(weapon))
+	{
+		if (weapon.UsesVRManualReload())
+			PostProcessPistol(weapon, *character.GetISkeletonPose());
+		return;
+	}
+	if (weapon.UsesVRPump())
+	{
+		PostProcessShotgun(weapon, *character.GetISkeletonPose());
+		return;
+	}
 	const int index = GetProfileIndex(weapon);
 	if (index < 0 || gEnv->bMultiplayer)
 		return;
@@ -1111,12 +1155,19 @@ void VRManager::PostProcessManualReload(CWeapon& weapon, ICharacterInstance& cha
 
 bool VRManager::GetManualReloadWrist(CWeapon& weapon, int side, QuatT& wrist) const
 {
+	if (m_shotgunRig.pumpHandWeapon == weapon.GetEntityId() && side == GetHandSide(OFF_HAND))
+	{
+		wrist = m_shotgunRig.pumpWrist;
+		return true;
+	}
 	const auto& interaction = m_manualReload;
 	if (interaction.weapon != weapon.GetEntityId() || interaction.side != side
-		|| interaction.gesture == ReloadGesture::Seating || interaction.gesture == ReloadGesture::Seated)
+		|| interaction.gesture == ReloadGesture::Seating || interaction.gesture == ReloadGesture::Seated
+		|| (interaction.gesture == ReloadGesture::BoltRelease && UsesIndependentPistolGrip(weapon)))
 		return false;
 	// The rifle may have moved between input polling and arm IK.
-	wrist = (interaction.gesture == ReloadGesture::Extract || interaction.gesture == ReloadGesture::HeldMagazine)
+	wrist = (interaction.gesture == ReloadGesture::Extract || interaction.gesture == ReloadGesture::HeldMagazine
+		|| interaction.gesture == ReloadGesture::HeldShell)
 		? QuatT(weapon.GetEntity()->GetWorldTM().GetInvertedFast()) * interaction.heldWristWorld
 		: interaction.wrist;
 	return true;
@@ -1128,7 +1179,26 @@ bool VRManager::ApplyManualReloadFingers(CWeapon& weapon, int side, ISkeletonPos
 	if (interaction.weapon != weapon.GetEntityId() || interaction.side != side
 		|| interaction.gesture == ReloadGesture::Seating || interaction.gesture == ReloadGesture::Seated)
 		return false;
+	const bool pistol = UsesIndependentPistolGrip(weapon);
+	if (pistol && interaction.gesture == ReloadGesture::BoltRelease)
+		return false;
+	if (pistol || interaction.gesture == ReloadGesture::HeldShell || interaction.gesture == ReloadGesture::InsertShell)
+	{
+		if (pistol && IsVRBoltHeld() && !m_pistolRig.hasSlidePose)
+		{
+			ApplyHandPose(side, &skeleton, 0.6f);
+			return true;
+		}
+		ISkeletonPose* source = !pistol ? m_shotgunRig.shellPose->GetISkeletonPose()
+			: (IsVRBoltHeld() ? m_pistolRig.slidePose : m_pistolRig.magazinePose)->GetISkeletonPose();
+		if (side == 0)
+			return ApplyStockHandFingers(0, skeleton, *source);
+		ApplyMirroredHandFingers(0, *source, skeleton);
+		return true;
+	}
 	const int profileIndex = GetProfileIndex(weapon);
+	if (profileIndex < 0)
+		return false;
 	auto& rig = m_reloadRigs[profileIndex];
 	const bool bolt = interaction.gesture == ReloadGesture::Bolt || interaction.gesture == ReloadGesture::BoltRelease;
 	if (bolt && interaction.boltGrip != BoltGrip::Stock)

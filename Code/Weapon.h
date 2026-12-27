@@ -32,6 +32,14 @@ History:
 #define WEAPON_SHOOT_TIMER					(5000)
 
 
+// Persistent state belongs to the gun, shared by both spread settings.
+struct SVRShotgunPump
+{
+	float position = 0.f; // 0 closed, 1 fully back
+	bool reachedRear = false;
+	bool spent = false;
+};
+
 class CProjectile;
 class CWeapon :
 	public CItem,
@@ -184,6 +192,10 @@ public:
 
 	virtual bool IsReloading() const;
 	bool UsesVRManualReload(const IFireMode* mode = nullptr) const;
+	bool UsesVRPump() const;
+	SVRShotgunPump& GetVRPump() { return m_vrPump; }
+	bool IsVRSlideLocked() const { return m_vrSlideLocked; }
+	void SetVRSlideLocked(bool locked) { m_vrSlideLocked = locked; }
 	bool HasVRMagazine() const { return m_vrMagazineSeated; }
 	bool HasVRChamberedRound(const IFireMode& mode) const;
 	void SetVRMagazineSeated(bool seated) { m_vrMagazineSeated = seated; }
@@ -761,8 +773,11 @@ public:
 	float GetTwoHandYawOffset() const { return m_twoHandYawOffset; }
 private:
 	QuatT m_gripLocation;
+	void SerializeVRReload(TSerialize ser);
+	SVRShotgunPump m_vrPump;
 	bool m_vrMagazineSeated = true;
 	bool m_vrChamberEmpty = false;
+	bool m_vrSlideLocked = false;
 	bool m_vrMagazineHidden = false;
 	Vec3 m_localOffHandGrabPosition = Vec3(ZERO);
 	bool m_fireOffHand = false;

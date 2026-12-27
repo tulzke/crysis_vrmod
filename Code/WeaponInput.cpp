@@ -227,7 +227,8 @@ bool CWeapon::OnActionAttack(EntityId actorId, const ActionId& actionId, int act
 					StartFire();
 
 				// Dry fire is a single press, including when a fresh magazine awaits cycling.
-				m_requestedFire = !UsesVRManualReload() || HasVRChamberedRound(*m_fm);
+				m_requestedFire = !UsesVRManualReload()
+					|| (HasVRChamberedRound(*m_fm) && m_vrPump.position == 0.f);
 			}
 		}
 		else if (activationMode == eAAM_OnRelease)

@@ -601,6 +601,8 @@ private:
 	int m_iGrenadeAmmo;
 	int m_playerAmmo, m_playerRestAmmo;
 	int m_playerClipSize;
+	enum class ChamberDisplay { Default, Empty, Loaded };
+	ChamberDisplay m_chamberDisplay = ChamberDisplay::Default;
 	string m_sGrenadeType;
 	int m_iVoiceMode;
 	bool m_bMiniMapZooming;

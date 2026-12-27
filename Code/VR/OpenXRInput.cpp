@@ -1018,11 +1018,16 @@ void OpenXRInput::UpdatePistolInput(int side, CWeapon* pistol, BooleanAction& re
 	reload.longPressActive = false;
 	const XrActionStateBoolean reloadState = ReadBooleanAction(reload);
 	if (!m_grenadeTypeButtonCaptured[side] && reloadState.isActive && reloadState.changedSinceLastSync && reloadState.currentState
-		&& !pistol->IsBusy() && pistol->CanReload())
+		&& !pistol->IsBusy())
 	{
-		if (pistol->IsWeaponRaised())
-			pistol->RaiseWeapon(false);
-		pistol->Reload();
+		if (pistol->UsesVRManualReload())
+			gVR->EjectPistolMagazine(*pistol);
+		else if (pistol->CanReload())
+		{
+			if (pistol->IsWeaponRaised())
+				pistol->RaiseWeapon(false);
+			pistol->Reload();
+		}
 	}
 
 	if (!m_triggerDown[side])
@@ -1033,6 +1038,9 @@ void OpenXRInput::UpdatePistolInput(int side, CWeapon* pistol, BooleanAction& re
 	else if (m_pistolTriggerReady[side])
 	{
 		m_pistolTriggerReady[side] = false;
+		// Releasing the slide consumes this press, even if the trigger stays down.
+		if (pistol->UsesVRManualReload() && gVR->ReleasePistolSlide(*pistol))
+			return;
 		m_pistolFiring[side] = pistol->GetEntityId();
 		pistol->StartVRPistolFire();
 	}

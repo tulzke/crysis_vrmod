@@ -934,7 +934,8 @@ bool CSingle::CanFire(bool considerAmmo) const
 
 	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
 		return false;
-	if (gVR->UsesIndependentPistolGrip(*m_pWeapon) && !gVR->IsPistolEquipped(m_pWeapon->GetEntityId()))
+	if (gVR->UsesIndependentPistolGrip(*m_pWeapon) && (!gVR->IsPistolEquipped(m_pWeapon->GetEntityId())
+		|| m_pWeapon->IsVRSlideLocked() || gVR->IsPistolSlideHeld(m_pWeapon->GetEntityId())))
 		return false;
 
 	return !m_reloading && !m_reloadPending && (m_next_shot<=0.0f) && (m_spinUpTime<=0.0f) && (m_overheat<=0.0f) &&
@@ -1683,7 +1684,9 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 			m_pWeapon->SetInventoryAmmoCount(ammo, ammoCount);
 	}
 
-	if (!m_fireparams.slider_layer.empty() && (ammoCount<1))
+	if (ammoCount < 1 && m_pWeapon->UsesVRManualReload(this) && gVR->UsesIndependentPistolGrip(*m_pWeapon))
+		m_pWeapon->SetVRSlideLocked(m_pWeapon->HasVRMagazine());
+	else if (!m_fireparams.slider_layer.empty() && (ammoCount<1))
 	{
 		const char *slider_back_layer = m_fireparams.slider_layer.c_str();
 		m_pWeapon->PlayLayer(slider_back_layer, CItem::eIPAF_Default|CItem::eIPAF_NoBlend);
@@ -3505,7 +3508,7 @@ void CSingle::ResetSliderLayer()
 {
 	if(m_pWeapon->GetStats().fp && !m_fireparams.slider_layer.empty())
 	{
-		if(m_pWeapon->GetAmmoCount(GetAmmoType())==0)
+		if(m_pWeapon->GetAmmoCount(GetAmmoType())==0 && !gVR->UsesIndependentPistolGrip(*m_pWeapon))
 			m_pWeapon->PlayLayer(m_fireparams.slider_layer);
 		else
 			m_pWeapon->StopLayer(m_fireparams.slider_layer);

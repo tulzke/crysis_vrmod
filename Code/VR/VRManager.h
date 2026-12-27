@@ -113,7 +113,14 @@ public:
 	void UpdateManualReload(CPlayer* player, const bool (&down)[2], const bool (&pressed)[2],
 		const bool (&valid)[2]);
 	void CancelManualReload();
-	bool IsManualReloadHand(int side) const { return side == m_manualReload.side; }
+	void EjectPistolMagazine(CWeapon& weapon);
+	bool ReleasePistolSlide(CWeapon& weapon);
+	bool IsPistolSlideHeld(EntityId id) const { return m_manualReload.weapon == id && IsVRBoltHeld(); }
+	bool IsManualReloadHand(int side) const
+	{
+		return side == m_manualReload.side
+			|| (m_shotgunGrip.weapon && m_shotgunGrip.loaded && side == GetHandSide(OFF_HAND));
+	}
 	bool IsVRBoltHeld() const { return m_manualReload.gesture == ReloadGesture::Bolt || m_manualReload.gesture == ReloadGesture::BoltRelease; }
 	void PostProcessManualReload(CWeapon& weapon, ICharacterInstance& character);
 	bool GetManualReloadWrist(CWeapon& weapon, int side, QuatT& wrist) const;
@@ -199,6 +206,7 @@ private:
 
 	bool IsHandHoldingWeapon(int side) const;
 	Matrix34 GetGrenadePickupTransform() const;
+	static void SyncEquipmentCloak(IEntity& model, CPlayer* owner);
 	void UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& transform, bool useMeshPivot = false);
 	bool AttachGrenadeToHand(IStatObj* model);
 	void DetachGrenadeFromHand();
@@ -207,7 +215,7 @@ private:
 	static float StartGripAnimation(ICharacterInstance& character, const char* name);
 	static bool SampleGripAnimation(ICharacterInstance& character, float phase);
 
-	enum class ReloadGesture { None, Extract, HeldMagazine, Seating, Bolt, BoltRelease, Seated };
+	enum class ReloadGesture { None, Extract, HeldMagazine, Seating, Bolt, BoltRelease, Seated, HeldShell, InsertShell, InsertPistolMagazine };
 	enum class BoltGrip { Stock, IndexFist, PinkyFist };
 	struct ReloadRig
 	{
@@ -275,6 +283,63 @@ private:
 		bool aligned = false;
 	};
 	ReloadRig m_reloadRigs[2];
+	struct PistolRig
+	{
+		_smart_ptr<ICharacterInstance> magazinePose, slidePose;
+		float loadDuration = 0.f;
+		uint32 sampleFrame = 0;
+		float retryAfter = 0.f;
+		bool ready = false;
+		bool hasSlidePose = false;
+		QuatT wristToMagazine[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
+		QuatT magazineWorld = QuatT(IDENTITY);
+		EntityId displayWeapon = 0;
+	};
+	struct PistolDrop
+	{
+		EntityId weapon = 0;
+		QuatT world = QuatT(IDENTITY);
+		Vec3 velocity = Vec3(ZERO);
+		float elapsed = 0.f;
+	};
+	PistolRig m_pistolRig;
+	PistolDrop m_pistolDrops[2];
+	bool PreparePistolRig();
+	void UpdatePistolReload(const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
+	void PostProcessPistol(CWeapon& weapon, ISkeletonPose& live);
+	struct ShotgunRig
+	{
+		_smart_ptr<ICharacterInstance> shellPose, pumpPose;
+		float loadDuration = 0.f;
+		QuatT leverRest = QuatT(IDENTITY);
+		float travel = 0.1f;
+		QuatT wristToShell[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
+		QuatT thumbToShell = QuatT(IDENTITY);
+		QuatT shellWorld = QuatT(IDENTITY);
+		EntityId displayWeapon = 0;
+		QuatT pumpWrist = QuatT(IDENTITY);
+		EntityId pumpHandWeapon = 0;
+		bool ready = false;
+		uint32 sampleFrame = 0;
+		float retryAfter = 0.f;
+	};
+	struct ShotgunGrip
+	{
+		EntityId weapon = 0;
+		float span = 0.f;
+		bool unlocked = false;
+		bool loaded = false;
+		float soundExtreme = 0.f;
+		bool pulling = false;
+	};
+	ShotgunRig m_shotgunRig;
+	ShotgunGrip m_shotgunGrip;
+	bool PrepareShotgunRig();
+	void UpdateShotgunReload(CWeapon& weapon, const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
+	void PostProcessShotgun(CWeapon& weapon, ISkeletonPose& live);
+	static void PlayReloadSound(CWeapon& weapon, const char* event);
+	static void ReloadPulse(int side, float amplitude);
+	static QuatT WristRelativeTo(ISkeletonPose& pose, const QuatT& part, int sourceSide, int targetSide);
 	ReloadInteraction m_manualReload;
 	EntityId m_reloadMagazineModel = 0;
 	EntityId m_reloadPouchModel = 0;
@@ -284,6 +349,7 @@ private:
 	ReloadRig* GetReloadRig(CWeapon& weapon);
 	void RefreshReloadGripPose(ReloadRig& rig, int profileIndex);
 	IEntity* UpdateReloadMagazineModel(EntityId& id, const char* mesh, const Matrix34& world, bool center = false);
+	void HideRifleReloadModels();
 	void DropReloadMagazine(const Vec3& velocity);
 	void UpdateDroppedReloadMagazine();
 	Vec3 SampleGrenadeHand(int side);
