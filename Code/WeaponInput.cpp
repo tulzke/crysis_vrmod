@@ -226,7 +226,8 @@ bool CWeapon::OnActionAttack(EntityId actorId, const ActionId& actionId, int act
 				if(!m_weaponRaised)
 					StartFire();
 
-				m_requestedFire = true;
+				// Dry fire is a single press, including when a fresh magazine awaits cycling.
+				m_requestedFire = !UsesVRManualReload() || HasVRChamberedRound(*m_fm);
 			}
 		}
 		else if (activationMode == eAAM_OnRelease)
@@ -273,7 +274,7 @@ bool CWeapon::OnActionAttack2(EntityId actorId, const ActionId& actionId, int ac
 //---------------------------------------------------------
 bool CWeapon::OnActionReload(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
-	if (gVR->UsesIndependentPistolGrip(*this))
+	if (gVR->UsesIndependentPistolGrip(*this) || UsesVRManualReload())
 		return true;
 
 	if(activationMode=eAAM_OnPress)

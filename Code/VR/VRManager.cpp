@@ -92,6 +92,13 @@ void VRManager::Shutdown()
 {
 	CryLogAlways("Shutting down VRManager...");
 	m_grenadeGripCharacter = nullptr;
+	for (EntityId id : {m_reloadMagazineModel, m_reloadPouchModel, m_droppedReloadMagazine})
+		if (id && gEnv && gEnv->pEntitySystem)
+			gEnv->pEntitySystem->RemoveEntity(id);
+	m_reloadMagazineModel = m_reloadPouchModel = m_droppedReloadMagazine = 0;
+	for (auto& rig : m_reloadRigs)
+		rig = ReloadRig{};
+	m_manualReload = ReloadInteraction{};
 	m_rightPistolSupportCharacter = nullptr;
 	m_rightPistolSupportReady = false;
 
@@ -1095,13 +1102,35 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		offHandFollowsGun = m_offHandWeapon == weapon->GetEntityId();
 	}
 	const bool handDetached = IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
-	if (handDetached || isOffHandClass)
+	QuatT reloadWrist;
+	if (GetManualReloadWrist(*weapon, side, reloadWrist))
+	{
+		shoulderJoint.q = reloadWrist.q * target.q.GetInverted() * shoulderJoint.q;
+		target = reloadWrist;
+	}
+	else if (handDetached || isOffHandClass)
 	{
 		// hand is detached from weapon, so position it towards the controller, instead
 		Quat origHandRot = target.q;
 		target = weapon->CalcHandFromControllerInWeapon(side);
 		Quat rotDiff = target.q * origHandRot.GetInverted();
 		shoulderJoint.q = rotDiff * shoulderJoint.q;
+	}
+	else if (weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
+	{
+		// The rifle has one first-person rig. Place the opposite wrist at its stock contact point.
+		const int source = skeleton->GetJointIDByName(side == 0 ? "hand_R" : "hand_L");
+		const int sourceTerm = skeleton->GetJointIDByName(side == 0 ? "hand_R_term" : "hand_L_term");
+		const int targetTerm = skeleton->GetJointIDByName(side == 0 ? "hand_L_term" : "hand_R_term");
+		if (source >= 0 && sourceTerm >= 0 && targetTerm >= 0)
+		{
+			const Quat before = target.q;
+			const Quat delta = skeleton->GetAbsJointByID(source).q * skeleton->GetDefaultAbsJointByID(source).q.GetInverted();
+			target.q = Quat(delta.w, delta.v.x, -delta.v.y, -delta.v.z) * skeleton->GetDefaultAbsJointByID(handJointId).q;
+			const Vec3 contact = side == 0 ? skeleton->GetAbsJointByID(sourceTerm).t : weapon->GetLocalOffHandGrabPosition();
+			target.t = contact - target.q * skeleton->GetRelJointByID(targetTerm).t;
+			shoulderJoint.q = target.q * before.GetInverted() * shoulderJoint.q;
+		}
 	}
 	else if (pistolHand == 0 && side == 1 && weapon->GetStats().hand == CItem::eIH_Left && !weapon->IsReloading())
 	{
@@ -1112,7 +1141,7 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 			if (GetMirroredPistolSupport(*source, *skeleton, target, grabPoint))
 			{
 				shoulderJoint.q = target.q * originalRotation.GetInverted() * shoulderJoint.q;
-				ApplyMirroredPistolSupportFingers(*source, *skeleton);
+				ApplyMirroredHandFingers(0, *source, *skeleton);
 			}
 		}
 	}
@@ -1140,6 +1169,11 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	skeleton->SetPostProcessQuat(shoulderJointId, shoulderJoint);
 	skeleton->SetPostProcessQuat(elbowJointId, elbowJoint);
 	skeleton->SetPostProcessQuat(handJointId, handJoint);
+
+	if (ApplyManualReloadFingers(*weapon, side, *skeleton))
+		return;
+	if (!handDetached && weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
+		ApplyMirroredHandFingers(1 - side, *skeleton, *skeleton);
 
 	const bool holdingGrenade = IsHoldingGrenade(side);
 	if (holdingGrenade || (m_grenadeReleaseHand == side && !IsHandHoldingWeapon(side)))
@@ -1517,6 +1551,7 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 
 void VRManager::ResetWeaponGrip()
 {
+	CancelManualReload();
 	if (m_weaponEquipment.HasWeapon())
 	{
 		CPlayer* player = GetLocalPlayer();

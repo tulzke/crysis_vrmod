@@ -579,6 +579,18 @@ void CWeapon::FullSerialize( TSerialize ser )
 {
 	CItem::FullSerialize(ser);
 
+	if (ser.IsReading())
+	{
+		m_vrMagazineSeated = true;
+		m_vrChamberEmpty = false;
+	}
+	if (ser.BeginOptionalGroup("VRManualReload", !m_vrMagazineSeated || m_vrChamberEmpty))
+	{
+		ser.Value("magazineSeated", m_vrMagazineSeated);
+		ser.Value("chamberEmpty", m_vrChamberEmpty);
+		ser.EndGroup();
+	}
+
 	ser.BeginGroup("WeaponAmmo");
 	if(ser.IsReading())
 	{
@@ -1751,8 +1763,72 @@ void CWeapon::MountAtEntity(EntityId entityId, const Vec3 &pos, const Ang3 &angl
 }
 
 //------------------------------------------------------------------------
+bool CWeapon::UsesVRManualReload(const IFireMode* mode) const
+{
+	if (gEnv->bMultiplayer || IsMounted() || !GetOwnerId()
+		|| GetOwnerId() != g_pGame->GetIGameFramework()->GetClientActorId())
+		return false;
+
+	const char* weapon = GetEntity()->GetClass()->GetName();
+	if (strcmp(weapon, "SCAR") != 0 && strcmp(weapon, "FY71") != 0)
+		return false;
+
+	if (!mode)
+		mode = m_fm;
+	return mode && mode == m_fm
+		&& (mode == GetFireMode("Single") || mode == GetFireMode("Rapid"));
+}
+
+bool CWeapon::HasVRChamberedRound(const IFireMode& mode) const
+{
+	return !m_vrChamberEmpty && GetAmmoCount(mode.GetAmmoType()) > 0;
+}
+
+bool CWeapon::SetVRReserveAmmo(IEntityClass* ammo, int count)
+{
+	if (!UsesVRManualReload() || !IsServer() || !ammo)
+		return false;
+	IInventory* inventory = GetActorInventory(GetOwnerActor());
+	if (!inventory)
+		return false;
+
+	// Inventory setters can enforce the pickup limit. Temporarily make room for
+	// rounds already carried in the weapon, then restore the normal limit.
+	const int previous = inventory->GetAmmoCount(ammo);
+	const int capacity = inventory->GetAmmoCapacity(ammo);
+	if (count > capacity)
+		inventory->SetAmmoCapacity(ammo, count);
+	inventory->SetAmmoCount(ammo, count);
+	if (count > capacity)
+		inventory->SetAmmoCapacity(ammo, capacity);
+	if (inventory->GetAmmoCount(ammo) != count)
+	{
+		// If restoring the limit also clamps the count, restore it with enough
+		// capacity rather than lose ammunition.
+		if (previous > capacity)
+			inventory->SetAmmoCapacity(ammo, previous);
+		inventory->SetAmmoCount(ammo, previous);
+		CryLogAlways("[VR reload] reserve update rejected: %s, old=%d, requested=%d, capacity=%d",
+			ammo->GetName(), previous, count, capacity);
+		return false;
+	}
+	return true;
+}
+
+void CWeapon::SetVRMagazineVisibility(ICharacterInstance& character, bool hide)
+{
+	if (!hide && !m_vrMagazineHidden)
+		return;
+	if (IAttachmentManager* attachments = character.GetIAttachmentManager())
+		if (IAttachment* magazine = attachments->GetInterfaceByName("magazine"))
+			magazine->HideAttachment(hide ? 1 : 0);
+	m_vrMagazineHidden = hide;
+}
+
 void CWeapon::Reload(bool force)
 {
+	if (UsesVRManualReload())
+		return;
 	CActor *pOwner = GetOwnerActor();
 	bool isClient = false;
 
@@ -3841,6 +3917,7 @@ void CWeapon::PostProcessArms()
 		return;
 	}
 
+	gVR->PostProcessManualReload(*this, *character);
 	// arm IK
 	if (!IsDualWieldMaster())
 		gVR->CalcWeaponArmIK(0, skeleton, this);
@@ -3858,7 +3935,8 @@ void CWeapon::PostProcessArms()
 		HideArm(0);
 	}
 
-	if (g_pGameCVars->vr_weapon_hand == 0 && GetEntity()->GetClass() != CItem::sFistsClass && GetEntity()->GetClass() != CItem::sOffHandClass && !IsDualWield())
+	if (g_pGameCVars->vr_weapon_hand == 0 && !UsesVRManualReload()
+		&& GetEntity()->GetClass() != CItem::sFistsClass && GetEntity()->GetClass() != CItem::sOffHandClass && !IsDualWield())
 	{
 		// unfortunately we have to hide the arms when attached to the weapon, since we can't seem to mirror the models
 		bool offHandOnly = gVR->IsWeaponHeldOnlyByOffHand(GetEntityId());

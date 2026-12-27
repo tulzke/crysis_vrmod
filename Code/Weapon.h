@@ -183,6 +183,13 @@ public:
 	virtual bool IsZooming() const;
 
 	virtual bool IsReloading() const;
+	bool UsesVRManualReload(const IFireMode* mode = nullptr) const;
+	bool HasVRMagazine() const { return m_vrMagazineSeated; }
+	bool HasVRChamberedRound(const IFireMode& mode) const;
+	void SetVRMagazineSeated(bool seated) { m_vrMagazineSeated = seated; }
+	void SetVRChamberEmpty(bool empty) { m_vrChamberEmpty = empty; }
+	bool SetVRReserveAmmo(IEntityClass* ammo, int count);
+	void SetVRMagazineVisibility(ICharacterInstance& character, bool hide);
 	
 	virtual void MountAt(const Vec3 &pos);
 	virtual void MountAtEntity(EntityId entityId, const Vec3 &pos, const Ang3 &angles);
@@ -754,6 +761,9 @@ public:
 	float GetTwoHandYawOffset() const { return m_twoHandYawOffset; }
 private:
 	QuatT m_gripLocation;
+	bool m_vrMagazineSeated = true;
+	bool m_vrChamberEmpty = false;
+	bool m_vrMagazineHidden = false;
 	Vec3 m_localOffHandGrabPosition = Vec3(ZERO);
 	bool m_fireOffHand = false;
 protected:

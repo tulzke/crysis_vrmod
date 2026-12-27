@@ -3,6 +3,8 @@
 struct ISkeletonPose;
 
 void ApplyHandPose(int side, ISkeletonPose* skeleton, float openToClosed);
+void GetClosedHandContacts(int side, Vec3& index, Vec3& pinky);
 bool ApplyVanillaGrenadeGrip(int side, ISkeletonPose* skeleton, ISkeletonPose* grenadeSkeleton);
+bool ApplyStockHandFingers(int side, ISkeletonPose& target, ISkeletonPose& source);
 bool GetMirroredPistolSupport(ISkeletonPose& rightModel, ISkeletonPose& leftModel, QuatT& wrist, Vec3& grabPoint);
-void ApplyMirroredPistolSupportFingers(ISkeletonPose& rightModel, ISkeletonPose& leftModel);
+void ApplyMirroredHandFingers(int sourceSide, ISkeletonPose& source, ISkeletonPose& target);

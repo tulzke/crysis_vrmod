@@ -186,6 +186,9 @@ void CRapid::StartReload(int zoomed)
 //------------------------------------------------------------------------
 void CRapid::StartFire()
 {
+	if (CheckVRDryFire())
+		return;
+
 	if (m_pWeapon->IsBusy() || !CanFire(true))
 	{
 		//Clip empty sound

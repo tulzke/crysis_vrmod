@@ -216,6 +216,19 @@ void VRManager::ResetGrenadeGrip()
 	m_grenadeModelMode = -1;
 }
 
+Matrix34 VRManager::GetGrenadePickupTransform() const
+{
+	const Matrix34 base = GetBaseVRTransform(true);
+	Vec3 headOffset = GetHmdOffset();
+	headOffset.z = gXR->GetHmdTransform().GetTranslation().z;
+	const Matrix33 body = Matrix33(base) * Matrix33::CreateRotationZ(GetHmdYawOffset());
+	const float beltDrop = clamp_tpl(headOffset.z * 0.40f, 0.43f, 0.66f);
+	const float inventoryDistance = clamp_tpl(g_pGameCVars->vr_inventory_distance, 0.05f, 0.50f);
+	Matrix34 pickup(body);
+	pickup.SetTranslation(base.TransformPoint(headOffset) + body * Vec3(0, inventoryDistance, 0.07f - beltDrop));
+	return pickup;
+}
+
 void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], const bool (&gripPressed)[2], const bool (&triggerDown)[2])
 {
 	m_grenadeArcCount = 0;
@@ -245,13 +258,10 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 	Vec3 headOffset = GetHmdOffset();
 	headOffset.z = trackedHead.GetTranslation().z;
 	const Vec3 head = base.TransformPoint(headOffset);
-	const Vec3 gaze = base.TransformVector(GetReferenceTransform() * Matrix33(trackedHead).GetColumn1()).GetNormalizedSafe(Vec3(0, 1, 0));
 	const Matrix33 body = Matrix33(base) * Matrix33::CreateRotationZ(GetHmdYawOffset());
-	const float beltDrop = clamp_tpl(headOffset.z * 0.40f, 0.43f, 0.66f);
-	const float inventoryDistance = clamp_tpl(g_pGameCVars->vr_inventory_distance, 0.05f, 0.50f);
-	const Vec3 grabPoint = head + body * Vec3(0, inventoryDistance, 0.07f - beltDrop);
-	Matrix34 pickupTransform(body);
-	pickupTransform.SetTranslation(grabPoint);
+	const Vec3 gaze = base.TransformVector(GetReferenceTransform() * Matrix33(trackedHead).GetColumn1()).GetNormalizedSafe(Vec3(0, 1, 0));
+	const Matrix34 pickupTransform = GetGrenadePickupTransform();
+	const Vec3 grabPoint = pickupTransform.GetTranslation();
 	const float gameTime = gEnv->pTimer->GetCurrTime();
 
 	if (m_grenadeReleaseHand >= 0)
@@ -451,8 +461,13 @@ float VRManager::StartGrenadeGripAnimation(const char* name)
 	if (!m_grenadeGripCharacter)
 		return 0.f;
 
-	IAnimationSet* animations = m_grenadeGripCharacter->GetIAnimationSet();
-	ISkeletonAnim* animation = m_grenadeGripCharacter->GetISkeletonAnim();
+	return StartGripAnimation(*m_grenadeGripCharacter, name);
+}
+
+float VRManager::StartGripAnimation(ICharacterInstance& character, const char* name)
+{
+	IAnimationSet* animations = character.GetIAnimationSet();
+	ISkeletonAnim* animation = character.GetISkeletonAnim();
 	const int id = animations ? animations->GetAnimIDByName(name) : -1;
 	if (!animation || id < 0)
 		return 0.f;
@@ -467,19 +482,23 @@ float VRManager::StartGrenadeGripAnimation(const char* name)
 
 void VRManager::SampleGrenadeGripAnimation(float phase)
 {
-	if (!m_grenadeGripCharacter)
-		return;
-	ISkeletonAnim* animation = m_grenadeGripCharacter->GetISkeletonAnim();
-	ISkeletonPose* pose = m_grenadeGripCharacter->GetISkeletonPose();
-	if (!pose || !animation || animation->GetNumAnimsInFIFO(0) == 0)
-		return;
+	if (m_grenadeGripCharacter)
+		SampleGripAnimation(*m_grenadeGripCharacter, phase);
+}
 
-	// Drive the source skeleton by hand state. Only the fingers and item mount use the sampled pose.
+bool VRManager::SampleGripAnimation(ICharacterInstance& character, float phase)
+{
+	ISkeletonAnim* animation = character.GetISkeletonAnim();
+	ISkeletonPose* pose = character.GetISkeletonPose();
+	if (!pose || !animation || animation->GetNumAnimsInFIFO(0) == 0)
+		return false;
+
 	animation->GetAnimFromFIFO(0, 0).m_fAnimTime = clamp_tpl(phase, 0.f, 1.f);
 	const QuatT location(IDENTITY);
 	pose->SetForceSkeletonUpdate(7);
-	m_grenadeGripCharacter->SkeletonPreProcess(location, location, gVRRenderer->GetCurrentViewCamera(), 0x55);
-	m_grenadeGripCharacter->SkeletonPostProcess(location, location, nullptr, 0.f, 0x55);
+	character.SkeletonPreProcess(location, location, gVRRenderer->GetCurrentViewCamera(), 0x55);
+	character.SkeletonPostProcess(location, location, nullptr, 0.f, 0x55);
+	return true;
 }
 
 void VRManager::DetachGrenadeFromHand()

@@ -100,6 +100,7 @@ private:
 	bool m_pistolTriggerReady[2] = {};
 	EntityId m_pistolFiring[2] = {};
 	bool m_triggerDown[2] = {};
+	bool m_reloadTriggerCaptured[2] = {};
 	bool m_binocularTriggerCaptured = false;
 	bool m_grenadeTypeButtonCaptured[2] = {};
 	float m_grenadeTypePressedAt[2] = { -1.f, -1.f };

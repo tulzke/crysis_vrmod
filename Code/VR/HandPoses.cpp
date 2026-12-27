@@ -107,6 +107,26 @@ namespace
     };
 }
 
+void GetClosedHandContacts(int side, Vec3& index, Vec3& pinky)
+{
+    const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;
+    // The closed pose stores four local joints per finger, starting with
+    // the thumb. Average the curled chain in wrist space, not its offsets.
+    const auto contact = [closed](int finger)
+    {
+        QuatT joint(IDENTITY);
+        Vec3 center(ZERO);
+        for (int i = 0; i < 4; ++i)
+        {
+            joint = joint * closed[4 * finger + i].pose;
+            center += joint.t;
+        }
+        return center * 0.25f;
+    };
+    index = contact(1);
+    pinky = contact(4);
+}
+
 void ApplyHandPose(int side, ISkeletonPose* skeleton, float openToClosed)
 {
     openToClosed = clamp(openToClosed, 0.f, 1.f);
@@ -139,6 +159,24 @@ bool ApplyVanillaGrenadeGrip(int side, ISkeletonPose* skeleton, ISkeletonPose* g
         QuatT pose = skeleton->GetDefaultRelJointByID(to);
         pose.q = side == 0 ? source : Quat(source.w, -source.v.x, -source.v.y, source.v.z);
         skeleton->SetPostProcessQuat(to, pose);
+        applied = true;
+    }
+    return applied;
+}
+
+bool ApplyStockHandFingers(int side, ISkeletonPose& target, ISkeletonPose& source)
+{
+    const JointData* joints = side == 0 ? openHandLeft : openHandRight;
+    bool applied = false;
+    for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
+    {
+        const int from = source.GetJointIDByName(joints[i].name);
+        const int to = target.GetJointIDByName(joints[i].name);
+        if (from < 0 || to < 0)
+            continue;
+        QuatT pose = target.GetDefaultRelJointByID(to);
+        pose.q = source.GetRelJointByID(from).q;
+        target.SetPostProcessQuat(to, pose);
         applied = true;
     }
     return applied;
@@ -177,24 +215,26 @@ bool GetMirroredPistolSupport(ISkeletonPose& rightModel, ISkeletonPose& leftMode
     return true;
 }
 
-void ApplyMirroredPistolSupportFingers(ISkeletonPose& rightModel, ISkeletonPose& leftModel)
+void ApplyMirroredHandFingers(int sourceSide, ISkeletonPose& sourcePose, ISkeletonPose& targetPose)
 {
+    const JointData* source = sourceSide == 0 ? openHandLeft : openHandRight;
+    const JointData* target = sourceSide == 0 ? openHandRight : openHandLeft;
     for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
     {
-        const int from = rightModel.GetJointIDByName(openHandLeft[i].name);
-        const int to = leftModel.GetJointIDByName(openHandRight[i].name);
+        const int from = sourcePose.GetJointIDByName(source[i].name);
+        const int to = targetPose.GetJointIDByName(target[i].name);
         if (from < 0 || to < 0)
             continue;
 
-        const int sourceParent = rightModel.GetParentIDByID(from);
-        const int targetParent = leftModel.GetParentIDByID(to);
-        const Quat sourceBasis = rightModel.GetDefaultAbsJointByID(sourceParent).q;
-        const Quat targetBasis = leftModel.GetDefaultAbsJointByID(targetParent).q;
-        const Quat sourceRest = rightModel.GetDefaultRelJointByID(from).q;
-        const Quat sourceDelta = rightModel.GetRelJointByID(from).q * sourceRest.GetInverted();
+        const int sourceParent = sourcePose.GetParentIDByID(from);
+        const int targetParent = targetPose.GetParentIDByID(to);
+        const Quat sourceBasis = sourcePose.GetDefaultAbsJointByID(sourceParent).q;
+        const Quat targetBasis = targetPose.GetDefaultAbsJointByID(targetParent).q;
+        const Quat sourceRest = sourcePose.GetDefaultRelJointByID(from).q;
+        const Quat sourceDelta = sourcePose.GetRelJointByID(from).q * sourceRest.GetInverted();
         const Quat reflected = ReflectAcrossModelX(sourceBasis * sourceDelta * sourceBasis.GetInverted());
-        QuatT pose = leftModel.GetDefaultRelJointByID(to);
+        QuatT pose = targetPose.GetDefaultRelJointByID(to);
         pose.q = targetBasis.GetInverted() * reflected * targetBasis * pose.q;
-        leftModel.SetPostProcessQuat(to, pose);
+        targetPose.SetPostProcessQuat(to, pose);
     }
 }

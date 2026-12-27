@@ -825,6 +825,9 @@ bool CSingle::OutOfAmmo() const
 //------------------------------------------------------------------------
 bool CSingle::CanReload() const
 {
+	if (m_pWeapon->UsesVRManualReload(this))
+		return false;
+
 	int clipSize = GetClipSize();
 
 	bool isAI = m_pWeapon->GetOwnerActor()?!m_pWeapon->GetOwnerActor()->IsPlayer():false;
@@ -835,6 +838,81 @@ bool CSingle::CanReload() const
 	if (m_fireparams.clip_size!=0)
 		return !m_reloading && !m_reloadPending && (GetAmmoCount()<clipSize) && ((m_pWeapon->GetInventoryAmmoCount(m_fireparams.ammo_type_class)>0)||(isAI));
 	return false;
+}
+
+// The engine count includes both the seated magazine and the chamber.
+bool CSingle::RemoveVRMagazine(int& rounds)
+{
+	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->HasVRMagazine())
+		return false;
+
+	IEntityClass* ammo = GetAmmoType();
+	const int chambered = m_pWeapon->HasVRChamberedRound(*this) ? 1 : 0;
+	const int extracted = max(0, GetAmmoCount() - chambered);
+	if (!m_pWeapon->SetVRReserveAmmo(ammo, m_pWeapon->GetInventoryAmmoCount(ammo) + extracted))
+		return false;
+
+	m_pWeapon->SetVRMagazineSeated(false);
+	m_pWeapon->SetVRChamberEmpty(chambered == 0);
+	m_pWeapon->SetAmmoCount(ammo, chambered);
+	rounds = extracted;
+	return true;
+}
+
+bool CSingle::SeatVRMagazine(int returnedRounds)
+{
+	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->IsServer() || m_pWeapon->HasVRMagazine())
+		return false;
+
+	IEntityClass* ammo = GetAmmoType();
+	const int reserve = m_pWeapon->GetInventoryAmmoCount(ammo);
+	// A removed magazine can be put back even when it was empty.
+	const bool fromPouch = returnedRounds < 0;
+	const int refill = min(reserve, fromPouch ? GetClipSize() : returnedRounds);
+	const bool unlimited = fromPouch && (g_pGameCVars->i_unlimitedammo || m_fireparams.max_clips == -1);
+	if ((fromPouch && refill <= 0) || !m_pWeapon->SetVRReserveAmmo(ammo, unlimited ? reserve : reserve - refill))
+		return false;
+
+	const bool chambered = m_pWeapon->HasVRChamberedRound(*this);
+	const EntityId owner = m_pWeapon->GetOwnerId();
+	m_pWeapon->OnStartReload(owner, ammo);
+	m_pWeapon->SetVRChamberEmpty(!chambered);
+	m_pWeapon->SetVRMagazineSeated(true);
+	m_pWeapon->SetAmmoCount(ammo, refill + (chambered ? 1 : 0));
+	m_emptyclip = false;
+	m_pWeapon->OnEndReload(owner, ammo);
+	m_pWeapon->SendEndReload();
+	m_pWeapon->GetGameObject()->Pulse('bang');
+	return true;
+}
+
+void CSingle::EjectVRRound()
+{
+	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->IsServer() || !m_pWeapon->HasVRChamberedRound(*this))
+		return;
+
+	const int rounds = GetAmmoCount() - 1;
+	m_pWeapon->SetVRChamberEmpty(true);
+	RejectEffect();
+	m_pWeapon->SetAmmoCount(GetAmmoType(), rounds);
+	if (rounds == 0)
+		m_pWeapon->OnOutOfAmmo(GetAmmoType());
+}
+
+void CSingle::FeedVRRound()
+{
+	// The weapon count already includes the round transferred to the chamber.
+	if (m_pWeapon->UsesVRManualReload(this) && m_pWeapon->IsServer() && m_pWeapon->HasVRMagazine() && GetAmmoCount() > 0)
+		m_pWeapon->SetVRChamberEmpty(false);
+}
+
+bool CSingle::CheckVRDryFire()
+{
+	if (!m_pWeapon->UsesVRManualReload(this) || m_pWeapon->HasVRChamberedRound(*this))
+		return false;
+	if (!m_reloading && !m_reloadPending && !m_pWeapon->IsBusy())
+		m_pWeapon->PlayAction(m_actions.empty_clip);
+	return true;
 }
 
 bool CSingle::IsReloading()
@@ -851,6 +929,9 @@ void CSingle::Reload(int zoomed)
 //------------------------------------------------------------------------
 bool CSingle::CanFire(bool considerAmmo) const
 {
+	if (considerAmmo && m_pWeapon->UsesVRManualReload(this) && !m_pWeapon->HasVRChamberedRound(*this))
+		return false;
+
 	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
 		return false;
 	if (gVR->UsesIndependentPistolGrip(*m_pWeapon) && !gVR->IsPistolEquipped(m_pWeapon->GetEntityId()))
@@ -863,6 +944,9 @@ bool CSingle::CanFire(bool considerAmmo) const
 //------------------------------------------------------------------------
 void CSingle::StartFire()
 {
+	if (CheckVRDryFire())
+		return;
+
 	if (m_fireparams.aim_helper && !m_targetSpotSelected)
 	{
 		m_targetSpotSelected = true;
@@ -1032,6 +1116,9 @@ void CSingle::CancelReload()
 
 void CSingle::StartReload(int zoomed)
 {
+	if (m_pWeapon->UsesVRManualReload(this))
+		return;
+
 	m_reloading = true;
 	if (zoomed != 0)
 		m_pWeapon->ExitZoom();
@@ -1401,7 +1488,7 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 
 	if (!CanFire(true))
 	{
-		if ((ammoCount <= 0) && !m_reloading && !m_reloadPending)
+		if (!m_pWeapon->UsesVRManualReload(this) && (ammoCount <= 0) && !m_reloading && !m_reloadPending)
 		{
 			m_pWeapon->PlayAction(m_actions.empty_clip);
 			//Auto reload
@@ -1577,7 +1664,8 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
   if (++m_barrelId == m_fireparams.barrel_count)
     m_barrelId = 0;
 
-	if(g_pGameCVars->i_unlimitedammo==0)
+	// Unlimited magazines cannot feed a chamber when the magazine is out.
+	if (!g_pGameCVars->i_unlimitedammo || (m_pWeapon->UsesVRManualReload(this) && !m_pWeapon->HasVRMagazine()))
 		ammoCount--;
 
 	if(m_fireparams.fake_fire_rate && playerIsShooter && !g_pGameCVars->i_unlimitedammo)
@@ -1603,9 +1691,11 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 
 	if (OutOfAmmo())
 	{
+		if (m_pWeapon->UsesVRManualReload(this))
+			m_pWeapon->SetVRChamberEmpty(true);
 		m_pWeapon->OnOutOfAmmo(ammo);
 
-		if (autoreload && (!pActor || pActor->IsPlayer()))
+		if (autoreload && !m_pWeapon->UsesVRManualReload(this) && (!pActor || pActor->IsPlayer()))
 		{
 			m_pWeapon->SetBusy(true);
 			m_pWeapon->GetScheduler()->TimerAction(m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson), CSchedulerAction<ScheduleReload>::Create(m_pWeapon), false);

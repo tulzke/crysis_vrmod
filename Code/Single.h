@@ -567,6 +567,11 @@ public:
 
 	virtual int GetAmmoCount() const;
 	virtual int GetClipSize() const;
+	bool RemoveVRMagazine(int& rounds);
+	bool SeatVRMagazine(int returnedRounds);
+	void EjectVRRound();
+	void FeedVRRound();
+	bool CheckVRDryFire();
 	
 	virtual bool OutOfAmmo() const;
 	virtual bool CanReload() const;
