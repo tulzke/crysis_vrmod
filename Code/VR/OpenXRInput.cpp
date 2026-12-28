@@ -130,7 +130,7 @@ void OpenXRInput::Shutdown()
 	DestroyAction(m_menu.handle);
 	DestroyAction(m_suitMenu.handle);
 	DestroyAction(m_offHandGrenadeType.handle);
-	DestroyAction(m_use.handle);
+	DestroyAction(m_offHandTrigger.handle);
 	DestroyAction(m_gripUse.handle);
 	DestroyAction(m_nightvision.handle);
 	DestroyAction(m_melee.handle);
@@ -343,7 +343,8 @@ void OpenXRInput::CreateInputActions()
 	CreateBooleanAction(m_ingameSet, m_menu, "menu_toggle", "Open menu / show objectives", &g_pGameActions->xi_hud_back);
 	CreateBooleanAction(m_ingameSet, m_sprint, "sprint", "Sprint", &g_pGameActions->sprint);
 	CreateBooleanAction(m_ingameSet, m_reload, "reload", "Reload", &g_pGameActions->reload, &g_pGameActions->firemode);
-	CreateBooleanAction(m_ingameSet, m_use, "use", "Use", &g_pGameActions->xi_use);
+	// Keep the OpenXR action name for existing controller bindings.
+	CreateBooleanAction(m_ingameSet, m_offHandTrigger, "use", "Off-hand Trigger", nullptr);
 	CreateBooleanAction(m_ingameSet, m_gripUse, "grip_use", "Grip/Use", &g_pGameActions->use);
 	CreateBooleanAction(m_ingameSet, m_offHandGrenadeType, "offhand_grenade_type", "Off-hand reload or grenade type", nullptr);
 	CreateBooleanAction(m_ingameSet, m_nightvision, "nightvision", "Nightvision", &g_pGameActions->hud_night_vision);
@@ -434,7 +435,7 @@ void OpenXRInput::SuggestBindings()
 	touch.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 	touch.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 	touch.AddBinding(m_suitMenu.handle, "/user/hand/<!movement>/input/thumbstick/click");
-	touch.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
+	touch.AddBinding(m_offHandTrigger.handle, "/user/hand/<!weapon>/input/trigger/value");
 	touch.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/value");
 	touch.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 	touch.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
@@ -473,7 +474,7 @@ void OpenXRInput::SuggestBindings()
 	knuckles.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 	knuckles.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 	knuckles.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
-	knuckles.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
+	knuckles.AddBinding(m_offHandTrigger.handle, "/user/hand/<!weapon>/input/trigger/value");
 	knuckles.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
 	knuckles.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 	knuckles.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
@@ -513,7 +514,7 @@ void OpenXRInput::SuggestBindings()
 		frame.AddBinding(m_menu.handle, "/user/hand/<!weapon>/input/b/click");
 		frame.AddBinding(m_reload.handle, "/user/hand/<weapon>/input/a/click");
 		frame.AddBinding(m_suitMenu.handle, "/user/hand/<weapon>/input/trackpad/force");
-		frame.AddBinding(m_use.handle, "/user/hand/<!weapon>/input/trigger/value");
+		frame.AddBinding(m_offHandTrigger.handle, "/user/hand/<!weapon>/input/trigger/value");
 		frame.AddBinding(m_gripUse.handle, "/user/hand/<!weapon>/input/squeeze/force");
 		frame.AddBinding(m_offHandGrenadeType.handle, "/user/hand/<!weapon>/input/a/click");
 		frame.AddBinding(m_grenades.handle, "/user/hand/<weapon>/input/b/click");
@@ -648,7 +649,7 @@ void OpenXRInput::UpdateIngameActions()
 	gVR->UpdateWeaponGrip(player, mainGripDown, offGripDown,
 		gripPressed[main] && !grenadeOccupied[main], gripPressed[off] && !grenadeOccupied[off]);
 	const XrActionStateBoolean mainTrigger = ReadBooleanAction(m_primaryFire);
-	const XrActionStateBoolean offTrigger = ReadBooleanAction(m_use);
+	const XrActionStateBoolean offTrigger = ReadBooleanAction(m_offHandTrigger);
 	const XrActionStateBoolean* triggers[2];
 	triggers[main] = &mainTrigger;
 	triggers[off] = &offTrigger;
@@ -728,7 +729,8 @@ void OpenXRInput::UpdateIngameActions()
 		&& (!manualReload || (triggerValid[main] && gVR->IsMainHandGrippingWeapon() && !gVR->IsVRBoltHeld())));
 	if (!offPistol && pistolSupportHand != off && !grenadeOccupied[off] && !triggerConsumed[off])
 	{
-		UpdateBooleanAction(m_use);
+		if (canUseNearHead && triggerPressed[off] && gVR->IsHandNearHead(OFF_HAND))
+			SAFE_HUD_FUNC(OnAction(g_pGameActions->hud_night_vision, eAAM_OnPress, 1.f));
 		if (!gVR->IsOffHandGrabbingWeapon())
 			UpdateBooleanAction(m_gripUse);
 	}
@@ -783,7 +785,7 @@ void OpenXRInput::UpdateHUDActions()
 	if (gVR->IsWeaponMenuActive())
 	{
 		const int side = gVR->GetWeaponMenuHand();
-		const auto trigger = ReadBooleanAction(side == g_pGameCVars->vr_weapon_hand ? m_primaryFire : m_use);
+		const auto trigger = ReadBooleanAction(side == g_pGameCVars->vr_weapon_hand ? m_primaryFire : m_offHandTrigger);
 		const bool visible = !gEnv->pConsole->IsOpened() && !g_pGame->GetIGameFramework()->IsGamePaused();
 		const bool inputValid = trigger.isActive && HasControllerPose(0) && HasControllerPose(1);
 		gVR->UpdateWeaponAccessories(visible, inputValid, trigger.currentState);

@@ -5402,42 +5402,42 @@
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.Pick_up</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Pick up object with your off hand</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Pick up object</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row>
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.Use</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Use object you are looking at</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Use object you are looking at</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row>
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.PickWeapon</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Pick up weapon</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Pick up weapon</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row>
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.UseTurret</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Use mounted weapons</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Use mounted weapons</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row ss:AutoFitHeight="0" ss:Height="25.5">
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.UseLadder</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Use ladders.  [ Left Stick ] to climb</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Use ladders.  [ Left Stick ] to climb</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row>
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.GrabStrength</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] in suit strength mode - Grab an enemy</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] in suit strength mode - Grab an enemy</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
    </Row>
    <Row>
@@ -5532,7 +5532,7 @@
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.Throw</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">Hold [ Left Trigger ] and release - Throw object</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">Hold [ Off-hand Grip ] and release - Throw object</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
     <Cell ss:Index="19" ss:StyleID="s137"/>
    </Row>
@@ -5715,7 +5715,7 @@
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.Vehicle_enter</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Left Trigger ] - Enter vehicle</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">[ Off-hand Grip ] - Enter vehicle</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
     <Cell ss:Index="19" ss:StyleID="s137"/>
    </Row>

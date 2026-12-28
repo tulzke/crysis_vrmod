@@ -67,7 +67,7 @@ private:
 	BooleanAction m_menu;
 	BooleanAction m_suitMenu;
 	BooleanAction m_offHandGrenadeType;
-	BooleanAction m_use;
+	BooleanAction m_offHandTrigger;
 	BooleanAction m_gripUse;
 	BooleanAction m_nightvision;
 	BooleanAction m_melee;
