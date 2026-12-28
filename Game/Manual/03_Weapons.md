@@ -26,9 +26,15 @@ Weapons will generally be more accurate if you are crouching or lying prone or h
 ## Two handed weapon handling
 You can grab weapons with both hands to reduce spread and recoil. Bring your free hand close to the weapon's grab point, then press and hold Grip. You can support a SOCOM held in either hand. With one pistol drawn, Grip at your hip draws the second pistol if you have one.
 
-For a steadier shot at range, hold the trigger on your support hand. Small shakes are filtered out while larger movements let you track a target. Fire with the hand on the main handle. Release the support trigger or either Grip to stop stabilizing. On the shotgun, holding the support trigger also unlocks the pump. Keep the distance between your hands steady to avoid cycling it.
+For a precise shot at range, aim close to the target, then hold the trigger on your support hand. By default, turning your hands 12 degrees moves the sights only 3 degrees. The sights stay there while you hold still. Fire with the hand on the main handle.
 
-Under **VR Settings → Weapons**, increase **Support trigger smoothing** for smoother aim or set it to zero to disable stabilization. Lower **Weapon aim hold** if small corrections feel sticky. At zero, smoothing stays constant and the sights follow even the smallest turns.
+Release the support trigger to ease the sights back into line with your hands over 0.2 seconds. Squeeze again during the return to start a new adjustment from the current aim. On the shotgun, holding the support trigger also unlocks the pump. Keep the distance between your hands steady to avoid cycling it.
+
+Adjust precision aiming under **VR Settings → Weapons**.
+
+- **Support trigger sensitivity** controls how far the sights turn. Lower it for smaller corrections or set it to 100% for full movement with smoothing.
+- **Support trigger smoothing** controls how quickly the sights respond. Increase it for a smoother glide. Set it to zero to disable precision aiming.
+- **Weapon aim hold** filters small hand tremors. Lower it if fine adjustments feel sticky or set it to zero for constant smoothing.
 
 If you release your off hand, your weapon hand can keep aiming and firing. If you release your weapon hand first, your off hand keeps holding the weapon and firing is disabled. To fire again, bring your weapon hand to the main handle and squeeze Grip. Releasing both hands stows the weapon.
 

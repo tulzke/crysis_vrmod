@@ -62,7 +62,7 @@ should feel familiar to experienced VR players. Some notable controls you should
   - The shoulder slot stores your main weapons. Lift your hand over your shoulder.
   - The chest and back share one slot for explosives.
 - A second Grip at the weapon's support point steadies your aim. Your support hand can hold the weapon on its own while you move your weapon hand, and firing resumes when you grip the main handle again.
-- With both hands on the weapon, hold the support hand's trigger to filter out small shakes. Release it to aim normally. On the shotgun, the same trigger also unlocks the pump.
+- For precision aiming, hold the support hand's trigger while gripping the weapon with both hands. The sights turn a quarter as far as your hands by default. Release the trigger to ease back to normal aim. On the shotgun, the same trigger also unlocks the pump.
 - Release both grips to stow the weapon. Squeeze Grip away from a slot to make a fist for melee.
 - your nanosuit has 4 distinct modes: armor, speed, strength and cloak. You can access and enable these modes through the suit menu.
   To bring it up, press and hold your right stick/trackpad, then move your hand in the direction of the mode you want to select and let go.

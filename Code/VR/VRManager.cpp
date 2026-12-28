@@ -174,8 +174,8 @@ namespace
 	}
 }
 
-void VRManager::AimPose::Update(const Quat& target, const Vec3& center, float dt, float slowRate, float fastRate,
-	float holdDegrees, float holdMeters)
+void VRManager::AimPose::Update(const Quat& target, const Vec3& center, float dt, float slowRate,
+	float fastRotationRate, float fastPositionRate, float holdDegrees, float holdMeters)
 {
 	if (!valid || dt > 0.25f)
 	{
@@ -194,8 +194,8 @@ void VRManager::AimPose::Update(const Quat& target, const Vec3& center, float dt
 		const Quat delta = target * rotation.GetInverted();
 		// atan2 retains sub-degree precision when the quaternion dot rounds to 1.
 		const float angle = 2.f * atan2f(delta.v.GetLength(), fabsf(delta.w));
-		const float rotationBlend = AimFollowBlend(angle, DEG2RAD(holdDegrees), dt, slowRate, fastRate, rotationFollow);
-		const float positionBlend = AimFollowBlend(center.GetDistance(position), holdMeters, dt, slowRate, fastRate, positionFollow);
+		const float rotationBlend = AimFollowBlend(angle, DEG2RAD(holdDegrees), dt, slowRate, fastRotationRate, rotationFollow);
+		const float positionBlend = AimFollowBlend(center.GetDistance(position), holdMeters, dt, slowRate, fastPositionRate, positionFollow);
 		if (rotationBlend > 0.f)
 			rotation = Quat::CreateSlerp(rotation, target, rotationBlend);
 		position = Vec3::CreateLerp(position, center, positionBlend);
@@ -212,7 +212,7 @@ void VRManager::UpdateBinocularPose(const Quat& head, const Vec3& center, float 
 	const float fastRate = max(1000.f / 12.f, 3000.f / max(0.01f, baseMs));
 	const float radius = hold * min(1.f, 0.125f / zoomScale);
 	// At the default 8x hold radius, ignore translations up to 1.5 mm.
-	m_binocularView.Update(head, center, gEnv->pTimer->GetRealFrameTime(), slowRate, fastRate,
+	m_binocularView.Update(head, center, gEnv->pTimer->GetRealFrameTime(), slowRate, fastRate, fastRate,
 		radius, 0.0015f * (radius / 0.08f));
 }
 
@@ -616,6 +616,9 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 		float factor = 0.03f * cry_powf(1.f / zm->GetZoomFoVScale(zm->GetCurrentStep()), 1.5f);
 		Ang3 smoothedAngles = weaponAngles;
 		float yawPitchDecay = powf(2.f, -gEnv->pSystem->GetITimer()->GetFrameTime() / factor);
+		// Include the final return frame, when the grip is already back on the controllers.
+		if (m_offHandWeapon == weapon->GetEntityId())
+			yawPitchDecay *= 1.f - m_stabilizedGrip.releaseProgress;
 		smoothedAngles.z = weaponAngles.z + GetAngleDifference360(m_smoothedWeaponAngles.z, weaponAngles.z) * yawPitchDecay;
 		smoothedAngles.x = weaponAngles.x + GetAngleDifference360(m_smoothedWeaponAngles.x, weaponAngles.x) * yawPitchDecay;
 		weaponAngles = smoothedAngles;
@@ -674,29 +677,78 @@ Matrix34 VRManager::GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand)
 	return mainHandTransform * correction;
 }
 
+void VRManager::StabilizedGrip::Track(const QuatT& grip, float dt, float smoothingMs, float sensitivity, float radius)
+{
+	if (!valid || releaseProgress > 0.f || dt > 0.25f)
+	{
+		// A second squeeze during the return starts at the currently visible aim.
+		gripStart = grip.q;
+		aimStart.q = valid && dt <= 0.25f ? rotation : grip.q;
+		releaseProgress = rotationFollow = positionFollow = 0.f;
+	}
+
+	// Scale displacement from the press, independent of how long the hands stay still.
+	const Quat delta = grip.q * gripStart.GetInverted();
+	const Quat target = Quat::CreateSlerp(Quat(IDENTITY), delta, sensitivity) * aimStart.q;
+	if (fabsf(delta.w) < 0.707107f)
+	{
+		// Rebase large physical turns before the shortest arc reverses at 180 degrees.
+		gripStart = grip.q;
+		aimStart.q = target;
+	}
+
+	// Keep the hold radius in hand degrees and let the handle follow translations promptly.
+	const float rate = 1000.f / max(0.01f, smoothingMs);
+	Update(target, grip.t, dt, rate, 1.5f * rate, max(rate, 1000.f / 35.f),
+		radius * sensitivity, 0.0015f * (radius / 0.12f));
+}
+
+void VRManager::StabilizedGrip::Release(const QuatT& grip, float dt)
+{
+	if (releaseProgress == 0.f)
+		aimStart = QuatT(rotation, position);
+	releaseProgress = min(1.f, releaseProgress + dt / 0.2f);
+	const float t = releaseProgress;
+	const float blend = t * t * (3.f - 2.f * t);
+	rotation = Quat::CreateSlerp(aimStart.q, grip.q, blend);
+	position = Vec3::CreateLerp(aimStart.t, grip.t, blend);
+	valid = t < 1.f;
+}
+
 int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 {
-	const float smoothingMs = clamp_tpl(g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 300.f);
-	if (m_offHandWeapon && !m_mainHandReleased && smoothingMs > 0.f)
+	const float smoothingMs = clamp_tpl(g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 400.f);
+	int support = -1;
+	if (m_offHandWeapon && !m_mainHandReleased)
+		support = m_grippedWeapon == m_offHandWeapon ? GetHandSide(OFF_HAND) : GetPistolSupportHand();
+	if (support < 0 || smoothingMs <= 0.f || (!triggerDown[support] && !m_stabilizedGrip.valid))
 	{
-		const int support = m_grippedWeapon == m_offHandWeapon ? GetHandSide(OFF_HAND) : GetPistolSupportHand();
-		CPlayer* player = GetLocalPlayer();
-		CWeapon* weapon = player ? player->GetWeapon(m_offHandWeapon) : nullptr;
-		if (support >= 0 && triggerDown[support] && gXR->GetInput()->HasControllerPose(1 - support)
-			&& gXR->ArePosesValid() && weapon && !weapon->IsModifying())
-		{
-			// Sample once per input update, even if both first-person slots render the same SOCOM.
-			const Matrix34 grip = GetTwoHandGripInStage(*weapon, 1 - support);
-			const float radius = clamp_tpl(g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f);
-			const float slowRate = 1000.f / max(0.01f, smoothingMs);
-			const float fastRate = max(slowRate, 1000.f / 35.f);
-			m_stabilizedGrip.Update(Quat(grip), grip.GetTranslation(), gEnv->pTimer->GetRealFrameTime(),
-				slowRate, fastRate, radius, 0.0015f * (radius / 0.12f));
-			return support;
-		}
+		ResetWeaponStabilization();
+		return -1;
 	}
-	ResetWeaponStabilization();
-	return -1;
+
+	CPlayer* player = GetLocalPlayer();
+	CWeapon* weapon = player ? player->GetWeapon(m_offHandWeapon) : nullptr;
+	if (!weapon || weapon->IsModifying() || !gXR->ArePosesValid()
+		|| !gXR->GetInput()->HasControllerPose(0) || !gXR->GetInput()->HasControllerPose(1))
+	{
+		ResetWeaponStabilization();
+		return -1;
+	}
+
+	// Sample once per input update, even if both first-person slots render the same SOCOM.
+	const QuatT grip(GetTwoHandGripInStage(*weapon, 1 - support));
+	const float dt = gEnv->pTimer->GetRealFrameTime();
+	if (!triggerDown[support])
+	{
+		m_stabilizedGrip.Release(grip, dt);
+		return -1;
+	}
+
+	const float sensitivity = clamp_tpl(g_pGameCVars->vr_weapon_aim_sensitivity, 0.05f, 1.f);
+	const float radius = clamp_tpl(g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f);
+	m_stabilizedGrip.Track(grip, dt, smoothingMs, sensitivity, radius);
+	return support;
 }
 
 Matrix34 VRManager::GetWorldControllerWeaponTransform(int side)

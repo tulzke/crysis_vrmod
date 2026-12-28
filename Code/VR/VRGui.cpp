@@ -245,9 +245,13 @@ void VRGui::DrawSettingsMenu()
 		ImGui::SetItemTooltip("Draws a small sphere to help you aim");
 		g_pGameCVars->vr_weapon_crosshair = weaponCrosshair;
 
-		ImGui::SliderFloat("Support trigger smoothing", &g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 300.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat("Support trigger smoothing", &g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 400.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SetItemTooltip("Hold the trigger on your support hand to steady your aim. Higher values smooth more. Set to 0 to disable.");
 		ImGui::BeginDisabled(g_pGameCVars->vr_weapon_stabilization_ms <= 0.f);
+		float sensitivity = 100.f * g_pGameCVars->vr_weapon_aim_sensitivity;
+		if (ImGui::SliderFloat("Support trigger sensitivity", &sensitivity, 5.f, 100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+			g_pGameCVars->vr_weapon_aim_sensitivity = 0.01f * sensitivity;
+		ImGui::SetItemTooltip("At 25%, turning your hands by 12 degrees moves your aim by 3 degrees. Release the trigger to return smoothly to normal aim.");
 		ImGui::SliderFloat("Weapon aim hold", &g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f, "%.2f deg", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SetItemTooltip("Ignore tiny movements while steadying your aim. Lower this for finer corrections. Set to 0 for constant smoothing.");
 		ImGui::EndDisabled();
