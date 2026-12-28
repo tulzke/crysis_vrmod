@@ -4005,6 +4005,12 @@ void CWeapon::PostProcessArms()
 
 QuatT CWeapon::CalcHandFromControllerInWeapon(int side)
 {
+	return CalcHandFromControllerInWeapon(side,
+		GetEntity()->GetWorldTM().GetInvertedFast() * gVR->GetWorldControllerWeaponTransform(side));
+}
+
+QuatT CWeapon::CalcHandFromControllerInWeapon(int side, const Matrix34& controllerInWeapon)
+{
 	ICharacterInstance* character = GetEntity()->GetCharacter(eIGS_FirstPerson);
 	if (!character)
 		return QuatT();
@@ -4013,16 +4019,9 @@ QuatT CWeapon::CalcHandFromControllerInWeapon(int side)
 	if (!skeleton)
 		return QuatT();
 	
-	int16 handTermJointId = skeleton->GetJointIDByName(side == 1 ? "hand_R_term" : "hand_L_term");
-	
-	Matrix34 controllerTransform = gVR->GetWorldControllerWeaponTransform(side);
-	Matrix34 controllerInWeapon = GetEntity()->GetWorldTM().GetInvertedFast() * controllerTransform;
-	QuatT target = QuatT(controllerInWeapon);
-
-	// offset by the hand_term rotation, as that is our actual anchor point for the controller position
-	target = target * skeleton->GetRelJointByID(handTermJointId).GetInverted();
-
-	return target;
+	// The controller anchors the hand_term joint, not the wrist itself.
+	const int16 handTermJointId = skeleton->GetJointIDByName(side == 1 ? "hand_R_term" : "hand_L_term");
+	return QuatT(controllerInWeapon) * skeleton->GetRelJointByID(handTermJointId).GetInverted();
 }
 
 void CWeapon::GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction)

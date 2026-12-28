@@ -218,6 +218,13 @@ namespace
 		return point.GetDistance(start + line * along);
 	}
 
+	void ShowReloadMagazine(IEntity& entity, const Matrix34& world)
+	{
+		entity.SetWorldTM(world);
+		if (entity.IsHidden())
+			entity.Hide(false);
+	}
+
 	// Measure the controller against the same magazine transform used for extraction.
 	float MagazineDistance(IStatObj& mesh, const QuatT& socket, const Vec3& hand)
 	{
@@ -490,7 +497,7 @@ void VRManager::RefreshReloadGripPose(ReloadRig& rig, int profileIndex)
 		profile.weapon, magazineMovement, boltMovement);
 }
 
-IEntity* VRManager::UpdateReloadMagazineModel(EntityId& id, const char* mesh, const Matrix34& world, bool center)
+IEntity* VRManager::PrepareReloadMagazineModel(EntityId& id, const char* mesh, const Vec3& position)
 {
 	IEntity* entity = gEnv->pEntitySystem->GetEntity(id);
 	if (!entity)
@@ -499,10 +506,11 @@ IEntity* VRManager::UpdateReloadMagazineModel(EntityId& id, const char* mesh, co
 		params.pClass = gEnv->pEntitySystem->GetClassRegistry()->GetDefaultClass();
 		params.sName = "VR magazine display";
 		params.nFlags = ENTITY_FLAG_CLIENT_ONLY | ENTITY_FLAG_NO_SAVE | ENTITY_FLAG_NO_PROXIMITY;
-		params.vPosition = world.GetTranslation();
+		params.vPosition = position;
 		entity = gEnv->pEntitySystem->SpawnEntity(params);
 		if (!entity)
 			return nullptr;
+		entity->Hide(true);
 		id = entity->GetId();
 	}
 	if (!entity->GetStatObj(0) || strcmpi(entity->GetStatObj(0)->GetFilePath(), mesh) != 0)
@@ -526,13 +534,7 @@ IEntity* VRManager::UpdateReloadMagazineModel(EntityId& id, const char* mesh, co
 		entity->Hide(true);
 		return nullptr;
 	}
-	Matrix34 transform = world;
-	if (center)
-		transform.AddTranslation(-world.TransformVector(entity->GetStatObj(0)->GetAABB().GetCenter()));
-	entity->SetWorldTM(transform);
 	SyncEquipmentCloak(*entity, GetLocalPlayer());
-	if (entity->IsHidden())
-		entity->Hide(false);
 	return entity;
 }
 
@@ -556,7 +558,7 @@ void VRManager::HideRifleReloadModels()
 	}
 }
 
-void VRManager::DropReloadMagazine(const Vec3& velocity)
+void VRManager::DropReloadMagazine(const Matrix34& weaponInPlayer, const Vec3& velocity)
 {
 	if (!m_reloadMagazineModel)
 		return;
@@ -568,7 +570,7 @@ void VRManager::DropReloadMagazine(const Vec3& velocity)
 	{
 		SyncEquipmentCloak(*entity, nullptr);
 		entity->SetSlotFlags(0, entity->GetSlotFlags(0) & ~ENTITY_SLOT_RENDER_NEAREST);
-		entity->Hide(false);
+		ShowReloadMagazine(*entity, GetBaseVRTransform(true) * weaponInPlayer * Matrix34(m_manualReload.magazineInWeapon));
 	}
 	m_droppedMagazineTime = 0.f;
 	m_droppedMagazineVelocity = velocity;
@@ -682,9 +684,12 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			|| interaction.gesture == ReloadGesture::Seating) && interaction.removedRounds < 0;
 		if (!holdingFresh && weapon->GetInventoryAmmoCount(mode->GetAmmoType()) > 0)
 		{
-			Matrix34 pouch = grenade * Matrix34(QuatT(socket.q, Vec3(ZERO)));
-			pouch.SetTranslation(pouchCenter);
-			UpdateReloadMagazineModel(m_reloadPouchModel, mesh, pouch, true);
+			if (IEntity* entity = PrepareReloadMagazineModel(m_reloadPouchModel, mesh, pouchCenter))
+			{
+				Matrix34 pouch = grenade * Matrix34(QuatT(socket.q, Vec3(ZERO)));
+				pouch.SetTranslation(pouchCenter - pouch.TransformVector(entity->GetStatObj(0)->GetAABB().GetCenter()));
+				ShowReloadMagazine(*entity, pouch);
+			}
 		}
 		else if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_reloadPouchModel))
 			entity->Hide(true);
@@ -716,10 +721,13 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		return;
 	}
 
-	const Matrix34 world = weapon->GetEntity()->GetWorldTM();
-	const QuatT controllerWrist = weapon->CalcHandFromControllerInWeapon(side);
-	const Vec3 handWorld = GetWorldControllerTransform(side).GetTranslation();
-	const Vec3 hand = world.GetInvertedFast().TransformPoint(handWorld);
+	// The FP entity can still have last frame's transform. Measure both hands
+	// in the same tracking sample so locomotion cannot move the hand in the socket.
+	const Matrix34 weaponInPlayer = GetControllerWeaponTransform(support)
+		* (support == main ? weapon->GetInverseGripTransform() : m_offHandToWeapon);
+	const Matrix34 controllerInWeapon = weaponInPlayer.GetInvertedFast() * GetControllerWeaponTransform(side);
+	const QuatT controllerWrist = weapon->CalcHandFromControllerInWeapon(side, controllerInWeapon);
+	const Vec3 hand = controllerInWeapon.GetTranslation();
 	const QuatT magazineToWrist = offset.GetInverted() * rig->magazineToWrist[side];
 	const QuatT wristToMagazine = magazineToWrist.GetInverted();
 	IAttachmentObject* binding = magazine ? magazine->GetIAttachmentObject() : nullptr;
@@ -795,7 +803,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			PlayReloadSound(*weapon, profile.grabClip);
 		}
 		else if (!weapon->HasVRMagazine() && weapon->GetInventoryAmmoCount(mode->GetAmmoType()) > 0
-			&& handWorld.GetDistance(pouchCenter) <= pouchGrabRadius)
+			&& GetWorldControllerTransform(side).GetTranslation().GetDistance(pouchCenter) <= pouchGrabRadius)
 		{
 			interaction.gesture = ReloadGesture::HeldMagazine;
 			interaction.inserting = true;
@@ -839,8 +847,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 	}
 	updatePouch();
 
-	const bool handlingMagazine = interaction.gesture == ReloadGesture::Extract
-		|| interaction.gesture == ReloadGesture::HeldMagazine || interaction.gesture == ReloadGesture::Seating;
+	const bool handlingMagazine = interaction.IsHandlingMagazine();
 	if (!down[side] && !handlingMagazine && interaction.gesture != ReloadGesture::BoltRelease)
 	{
 		if (interaction.gesture == ReloadGesture::Bolt && interaction.boltSoundBack)
@@ -916,14 +923,13 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 				+ (projected * magazineGrip) * interaction.alignment - part.q * magazineGrip;
 			canSeat = interaction.aligned && rotationMatch > 0.65f && depth >= -0.075f && lateral < 0.075f;
 		}
-		// Keep the loose magazine out of the weapon's accessory attachment list.
-		const Matrix34 magazineWorld = world * Matrix34(part);
-		if (!UpdateReloadMagazineModel(m_reloadMagazineModel, mesh, magazineWorld))
+		if (!PrepareReloadMagazineModel(m_reloadMagazineModel, mesh, weapon->GetEntity()->GetWorldPos()))
 		{
 			CancelManualReload();
 			return;
 		}
-		interaction.heldWristWorld = QuatT(magazineWorld) * magazineToWrist;
+		interaction.magazineInWeapon = part;
+		interaction.wrist = part * magazineToWrist;
 		if (seating)
 		{
 			if (interaction.seatProgress < 1.f)
@@ -938,7 +944,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			}
 			else
 			{
-				DropReloadMagazine(Vec3(ZERO));
+				DropReloadMagazine(weaponInPlayer, Vec3(ZERO));
 				CancelManualReload();
 			}
 			return;
@@ -956,7 +962,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		else if (!down[side])
 		{
 			if (!extracting || interaction.removedRounds >= 0)
-				DropReloadMagazine(GetControllerWorldVelocity(side));
+				DropReloadMagazine(weaponInPlayer, GetControllerWorldVelocity(side));
 			CancelManualReload();
 			updatePouch();
 		}
@@ -1069,6 +1075,14 @@ void VRManager::PostProcessManualReload(CWeapon& weapon, ICharacterInstance& cha
 	const bool extracting = active && m_manualReload.gesture == ReloadGesture::Extract;
 	weapon.SetVRMagazineVisibility(character, !weapon.HasVRMagazine() || extracting);
 
+	// Place the separate mesh with the same FP transform as the wrist IK.
+	if (active && m_manualReload.IsHandlingMagazine())
+	{
+		if (IEntity* magazine = gEnv->pEntitySystem->GetEntity(m_reloadMagazineModel))
+			ShowReloadMagazine(*magazine, weapon.GetEntity()->GetSlotWorldTM(CItem::eIGS_FirstPerson)
+				* Matrix34(m_manualReload.magazineInWeapon));
+	}
+
 	if (!weapon.UsesVRManualReload() || !m_reloadRigs[index].ready)
 		return;
 	const ReloadRig& rig = m_reloadRigs[index];
@@ -1165,9 +1179,8 @@ bool VRManager::GetManualReloadWrist(CWeapon& weapon, int side, QuatT& wrist) co
 		|| interaction.gesture == ReloadGesture::Seating || interaction.gesture == ReloadGesture::Seated
 		|| (interaction.gesture == ReloadGesture::BoltRelease && UsesIndependentPistolGrip(weapon)))
 		return false;
-	// The rifle may have moved between input polling and arm IK.
-	wrist = (interaction.gesture == ReloadGesture::Extract || interaction.gesture == ReloadGesture::HeldMagazine
-		|| interaction.gesture == ReloadGesture::HeldShell)
+	wrist = (interaction.gesture == ReloadGesture::HeldShell
+		|| (interaction.gesture == ReloadGesture::HeldMagazine && UsesIndependentPistolGrip(weapon)))
 		? QuatT(weapon.GetEntity()->GetWorldTM().GetInvertedFast()) * interaction.heldWristWorld
 		: interaction.wrist;
 	return true;

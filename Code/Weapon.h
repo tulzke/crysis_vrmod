@@ -765,6 +765,7 @@ public:
 	void PostProcessArms();
 	void HideArm(int side);
 	QuatT CalcHandFromControllerInWeapon(int side);
+	QuatT CalcHandFromControllerInWeapon(int side, const Matrix34& controllerInWeapon);
 
 	Vec3 GetLocalOffHandGrabPosition() const { return m_localOffHandGrabPosition; }
 

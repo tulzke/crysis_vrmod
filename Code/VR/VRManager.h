@@ -349,6 +349,7 @@ private:
 		ReloadGesture gesture = ReloadGesture::None;
 		Vec3 start = Vec3(ZERO);
 		QuatT wrist = QuatT(IDENTITY);
+		QuatT magazineInWeapon = QuatT(IDENTITY);
 		QuatT heldWristWorld = QuatT(IDENTITY);
 		QuatT controllerToWrist = QuatT(IDENTITY);
 		int removedRounds = -1; // -1 for a fresh magazine from the pouch
@@ -372,6 +373,12 @@ private:
 		bool boltPullReady = false;
 		bool reachedRear = false;
 		bool aligned = false;
+
+		bool IsHandlingMagazine() const
+		{
+			return gesture == ReloadGesture::Extract || gesture == ReloadGesture::HeldMagazine
+				|| gesture == ReloadGesture::Seating;
+		}
 	};
 	ReloadRig m_reloadRigs[2];
 	struct PistolRig
@@ -439,9 +446,9 @@ private:
 	Vec3 m_droppedMagazineVelocity = Vec3(ZERO);
 	ReloadRig* GetReloadRig(CWeapon& weapon);
 	void RefreshReloadGripPose(ReloadRig& rig, int profileIndex);
-	IEntity* UpdateReloadMagazineModel(EntityId& id, const char* mesh, const Matrix34& world, bool center = false);
+	IEntity* PrepareReloadMagazineModel(EntityId& id, const char* mesh, const Vec3& position);
 	void HideRifleReloadModels();
-	void DropReloadMagazine(const Vec3& velocity);
+	void DropReloadMagazine(const Matrix34& weaponInPlayer, const Vec3& velocity);
 	void UpdateDroppedReloadMagazine();
 	Vec3 SampleGrenadeHand(int side);
 	void UpdateGrenadeAim(int side, const Vec3& aimPosition, const Vec3& shoulder, const Vec3& gaze);
