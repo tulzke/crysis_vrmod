@@ -245,6 +245,13 @@ void VRGui::DrawSettingsMenu()
 		ImGui::SetItemTooltip("Draws a small sphere to help you aim");
 		g_pGameCVars->vr_weapon_crosshair = weaponCrosshair;
 
+		ImGui::SliderFloat("Support trigger smoothing", &g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 300.f, "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Hold the trigger on your support hand to steady your aim. Higher values smooth more. Set to 0 to disable.");
+		ImGui::BeginDisabled(g_pGameCVars->vr_weapon_stabilization_ms <= 0.f);
+		ImGui::SliderFloat("Weapon aim hold", &g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f, "%.2f deg", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Ignore tiny movements while steadying your aim. Lower this for finer corrections. Set to 0 for constant smoothing.");
+		ImGui::EndDisabled();
+
 		bool acog = g_pGameCVars->vr_acog_pip != 0;
 		ImGui::Checkbox("ACOG 4x VR lens (experimental)", &acog);
 		ImGui::SetItemTooltip("Look down the scope with either eye. Disable to use the original 2D zoom.");

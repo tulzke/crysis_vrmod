@@ -629,7 +629,7 @@ void OpenXRInput::UpdateIngameActions()
 	{
 		gripDown[side] = m_gripDown[side] && !m_gripReleasedWhilePaused[side];
 		gripPressed[side] = m_weaponInputActive && m_gripPressed[side] && HasControllerPose(side);
-		grenadeGripPressed[side] = gripPressed[side] && !m_reloadTriggerCaptured[side];
+		grenadeGripPressed[side] = gripPressed[side] && !m_weaponTriggerCaptured[side];
 		grenadeOccupied[side] = gVR->IsHoldingGrenade(side);
 	}
 	gVR->UpdateGrenadeGrip(player, gripDown, grenadeGripPressed, m_triggerDown);
@@ -649,25 +649,29 @@ void OpenXRInput::UpdateIngameActions()
 		gripPressed[main] && !grenadeOccupied[main], gripPressed[off] && !grenadeOccupied[off]);
 	const XrActionStateBoolean mainTrigger = ReadBooleanAction(m_primaryFire);
 	const XrActionStateBoolean offTrigger = ReadBooleanAction(m_use);
-	const XrActionStateBoolean* reloadTriggers[2];
-	reloadTriggers[main] = &mainTrigger;
-	reloadTriggers[off] = &offTrigger;
-	bool reloadDown[2], reloadPressed[2], reloadValid[2], reloadConsumes[2];
+	const XrActionStateBoolean* triggers[2];
+	triggers[main] = &mainTrigger;
+	triggers[off] = &offTrigger;
+	bool triggerDown[2], triggerPressed[2], triggerValid[2], triggerConsumed[2];
 	for (int side = 0; side < 2; ++side)
 	{
-		const auto& trigger = *reloadTriggers[side];
-		reloadValid[side] = HasControllerPose(side) && trigger.isActive;
-		reloadDown[side] = reloadValid[side] && trigger.currentState;
-		reloadPressed[side] = m_weaponInputActive && reloadDown[side] && trigger.changedSinceLastSync
-			&& !m_reloadTriggerCaptured[side];
+		const auto& trigger = *triggers[side];
+		triggerValid[side] = HasControllerPose(side) && trigger.isActive;
+		triggerDown[side] = triggerValid[side] && trigger.currentState;
+		triggerPressed[side] = m_weaponInputActive && triggerDown[side] && trigger.changedSinceLastSync
+			&& !m_weaponTriggerCaptured[side];
 	}
-	gVR->UpdateManualReload(player, reloadDown, reloadPressed, reloadValid);
+	gVR->UpdateManualReload(player, triggerDown, triggerPressed, triggerValid);
+	// The shotgun pump and stabilization both need the same support trigger state.
+	const int stabilizingHand = gVR->UpdateWeaponStabilization(triggerDown);
 	for (int side = 0; side < 2; ++side)
 	{
-		m_reloadTriggerCaptured[side] |= gVR->IsManualReloadHand(side);
-		reloadConsumes[side] = m_reloadTriggerCaptured[side];
-		if (reloadValid[side] && !reloadDown[side])
-			m_reloadTriggerCaptured[side] = false;
+		// Consume the matching release even if the player lets go of the grip first.
+		m_weaponTriggerCaptured[side] |= gVR->IsManualReloadHand(side)
+			|| (side == stabilizingHand && triggers[side]->changedSinceLastSync);
+		triggerConsumed[side] = m_weaponTriggerCaptured[side];
+		if (triggerValid[side] && !triggerDown[side])
+			m_weaponTriggerCaptured[side] = false;
 	}
 	if (!m_weaponInputActive)
 		m_primaryFireReady = false;
@@ -688,11 +692,11 @@ void OpenXRInput::UpdateIngameActions()
 	if (!UpdateGrenadeTypeButton(m_reload, main, grenadeOccupied[main]) && (!offHandOnly || manualReload) && !mainPistol)
 		UpdateBooleanAction(m_reload, gVR->CanCycleWeaponSlot());
 	UpdateGrenadeTypeButton(m_offHandGrenadeType, off, grenadeOccupied[off]);
-	if (reloadConsumes[main])
+	if (triggerConsumed[main])
 		ReleasePistolTrigger(main);
 	else
 		UpdatePistolInput(main, mainPistol, m_reload);
-	if (reloadConsumes[off])
+	if (triggerConsumed[off])
 		ReleasePistolTrigger(off);
 	else
 		UpdatePistolInput(off, offPistol, m_offHandGrenadeType);
@@ -707,7 +711,7 @@ void OpenXRInput::UpdateIngameActions()
 		&& !player->GetSpectatorMode() && !player->GetLinkedVehicle() && !stats->mountedWeaponID
 		&& !stats->isFrozen.Value() && !stats->isOnLadder && !stats->isStandingUp
 		&& player->GetGameObject()->GetAspectProfile(eEA_Physics) != eAP_Sleep;
-	if (canUseNearHead && mainHandEmpty && !reloadConsumes[main] && !m_primaryFireActive && mainTrigger.isActive
+	if (canUseNearHead && mainHandEmpty && !triggerConsumed[main] && !m_primaryFireActive && mainTrigger.isActive
 		&& mainTrigger.changedSinceLastSync && mainTrigger.currentState
 		&& HasControllerPose(main) && gVR->IsHandNearHead(WEAPON_HAND))
 	{
@@ -720,9 +724,9 @@ void OpenXRInput::UpdateIngameActions()
 	if (!mainTrigger.isActive || !mainTrigger.currentState)
 		m_binocularTriggerCaptured = false;
 	UpdatePrimaryFire(!mainPistol && !offPistol && !offHandOnly && !grenadeOccupied[main]
-		&& !m_binocularTriggerCaptured && (!reloadConsumes[main] || (reloadValid[main] && !reloadDown[main]))
-		&& (!manualReload || (reloadValid[main] && gVR->IsMainHandGrippingWeapon() && !gVR->IsVRBoltHeld())));
-	if (!offPistol && pistolSupportHand != off && !grenadeOccupied[off] && !reloadConsumes[off])
+		&& !m_binocularTriggerCaptured && (!triggerConsumed[main] || (triggerValid[main] && !triggerDown[main]))
+		&& (!manualReload || (triggerValid[main] && gVR->IsMainHandGrippingWeapon() && !gVR->IsVRBoltHeld())));
+	if (!offPistol && pistolSupportHand != off && !grenadeOccupied[off] && !triggerConsumed[off])
 	{
 		UpdateBooleanAction(m_use);
 		if (!gVR->IsOffHandGrabbingWeapon())
@@ -733,7 +737,7 @@ void OpenXRInput::UpdateIngameActions()
 		UpdateBooleanAction(m_melee);
 	if (gEnv->bMultiplayer)
 		UpdateBooleanAction(m_grenades);
-	if (!reloadConsumes[main])
+	if (!triggerConsumed[main])
 		UpdateBooleanAction(m_menuClick);
 }
 
@@ -973,6 +977,7 @@ void OpenXRInput::UpdateGripAmount()
 void OpenXRInput::PauseWeaponInput()
 {
 	ReleasePrimaryFire();
+	gVR->ResetWeaponStabilization();
 	gVR->CancelManualReload();
 	gVR->PauseGrenadeInput();
 	m_weaponInputActive = false;

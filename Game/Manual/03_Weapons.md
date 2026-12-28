@@ -26,6 +26,10 @@ Weapons will generally be more accurate if you are crouching or lying prone or h
 ## Two handed weapon handling
 You can grab weapons with both hands to reduce spread and recoil. Bring your free hand close to the weapon's grab point, then press and hold Grip. You can support a SOCOM held in either hand. With one pistol drawn, Grip at your hip draws the second pistol if you have one.
 
+For a steadier shot at range, hold the trigger on your support hand. Small shakes are filtered out while larger movements let you track a target. Fire with the hand on the main handle. Release the support trigger or either Grip to stop stabilizing. On the shotgun, holding the support trigger also unlocks the pump. Keep the distance between your hands steady to avoid cycling it.
+
+Under **VR Settings → Weapons**, increase **Support trigger smoothing** for smoother aim or set it to zero to disable stabilization. Lower **Weapon aim hold** if small corrections feel sticky. At zero, smoothing stays constant and the sights follow even the smallest turns.
+
 If you release your off hand, your weapon hand can keep aiming and firing. If you release your weapon hand first, your off hand keeps holding the weapon and firing is disabled. To fire again, bring your weapon hand to the main handle and squeeze Grip. Releasing both hands stows the weapon.
 
 ## Weapon scopes

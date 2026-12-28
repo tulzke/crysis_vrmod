@@ -64,7 +64,6 @@ public:
 	Matrix34 GetControllerTransform(int side);
 	Matrix34 GetWorldControllerTransform(int side);
 	Matrix34 GetControllerWeaponTransform(int side);
-	Matrix34 GetTwoHandWeaponTransform();
 	Matrix34 GetWorldControllerWeaponTransform(int side);
 	Quat GetMovementControllerQuat();
 	Vec3 GetControllerVelocity(int side);
@@ -113,6 +112,8 @@ public:
 	void DrawWeaponAccessories(ID3D10Texture2D* eye, const CCamera& camera, struct ImFont* font) const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
+	int UpdateWeaponStabilization(const bool (&triggerDown)[2]);
+	void ResetWeaponStabilization() { m_stabilizedGrip.valid = false; }
 	void ResetWeaponGrip();
 	bool UsesIndependentPistolGrip(const CItem& item) const;
 	int GetPistolHand(EntityId itemId) const;
@@ -192,12 +193,19 @@ private:
 	void UpdateSmoothedPlayerHeight();
 
 	float m_prevViewYaw = 0;
-	// Store the filtered head pose in stage space, independent of roomscale recentering.
-	Quat m_binocularViewRotation = Quat(IDENTITY);
-	Vec3 m_binocularViewPosition = Vec3(ZERO);
-	float m_binocularRotationFollow = 0.f;
-	float m_binocularPositionFollow = 0.f;
-	bool m_binocularViewValid = false;
+	// Keep both filters in stage space so turning and player movement take effect immediately.
+	struct AimPose
+	{
+		Quat rotation = Quat(IDENTITY);
+		Vec3 position = Vec3(ZERO);
+		float rotationFollow = 0.f;
+		float positionFollow = 0.f;
+		bool valid = false;
+		void Update(const Quat& target, const Vec3& center, float dt, float slowRate, float fastRate,
+			float holdDegrees, float holdMeters);
+	};
+	AimPose m_binocularView;
+	AimPose m_stabilizedGrip;
 	BinocularProjection m_binocularProjection;
 	float m_binocularInverseDepth = 0.f;
 	void UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold);
@@ -265,6 +273,8 @@ private:
 	void SampleRightPistolSupportPose();
 	void StowPistol(CPlayer* player, int side);
 	void TryGrabWeaponWithOffHand(CWeapon& weapon, int side);
+	Matrix34 GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand) const;
+	Matrix34 StageToPlayer(const Matrix34& pose) const;
 	Matrix34 GetOffHandWeaponTransform();
 
 	EntityId m_slotPlayer = 0;

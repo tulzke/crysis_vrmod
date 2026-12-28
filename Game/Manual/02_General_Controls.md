@@ -11,7 +11,7 @@ Move the right thumbstick left or right to turn around. To jump, move the right 
 You can swap the functions of the left and right thumbstick by changing the movement hand in the VR settings menu.
 
 ## Interacting with the world
-When you look at something you can interact with, the center of your HUD should indicate what action you can perform. Press your off hand trigger to perform the interaction.
+When you look at something you can interact with, the center of your HUD should indicate what action you can perform. Release your support grip on the weapon, then press your off hand trigger to perform the interaction.
 You can also pick up weapons and ammo dropped by your enemies with your off hand by pressing Trigger or Grip.
 
 ## Activating nightvision

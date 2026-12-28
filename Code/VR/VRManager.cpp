@@ -153,7 +153,7 @@ namespace
 {
 	// Use different start and stop thresholds so noise near the boundary
 	// cannot repeatedly release and re-engage the hold.
-	float BinocularFollowBlend(float error, float radius, float dt, float slowRate, float fastRate, float& follow)
+	float AimFollowBlend(float error, float radius, float dt, float slowRate, float fastRate, float& follow)
 	{
 		if (error <= radius * (follow > 0.f ? 0.45f : 1.f))
 		{
@@ -174,47 +174,53 @@ namespace
 	}
 }
 
-void VRManager::UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold)
+void VRManager::AimPose::Update(const Quat& target, const Vec3& center, float dt, float slowRate, float fastRate,
+	float holdDegrees, float holdMeters)
 {
-	const float dt = gEnv->pTimer->GetRealFrameTime();
-	const float baseMs = max(0.f, g_pGameCVars->vr_binocular_smoothing_ms);
-	const float slowRate = 1000.f * zoomScale / max(0.01f, baseMs);
-	if (!m_binocularViewValid || baseMs <= 0.f || dt > 0.25f)
+	if (!valid || dt > 0.25f)
 	{
-		m_binocularViewRotation = head;
-		m_binocularViewPosition = center;
-		m_binocularRotationFollow = m_binocularPositionFollow = 0.f;
+		rotation = target;
+		position = center;
+		rotationFollow = positionFollow = 0.f;
 	}
-	else if (hold <= 0.f)
+	else if (holdDegrees <= 0.f)
 	{
-		m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, head, 1.f - expf(-dt * slowRate));
-		m_binocularViewPosition = center;
-		m_binocularRotationFollow = m_binocularPositionFollow = 0.f;
+		rotation = Quat::CreateSlerp(rotation, target, 1.f - expf(-dt * slowRate));
+		position = center;
+		rotationFollow = positionFollow = 0.f;
 	}
 	else if (dt > 0.f)
 	{
-		const float radius = hold * min(1.f, 0.125f / zoomScale);
-		const float fastRate = max(1000.f / 12.f, 3000.f / baseMs);
-		const Quat delta = head * m_binocularViewRotation.GetInverted();
+		const Quat delta = target * rotation.GetInverted();
 		// atan2 retains sub-degree precision when the quaternion dot rounds to 1.
 		const float angle = 2.f * atan2f(delta.v.GetLength(), fabsf(delta.w));
-		const float rotationBlend = BinocularFollowBlend(angle, DEG2RAD(radius), dt,
-			slowRate, fastRate, m_binocularRotationFollow);
-		// At the default 8x hold radius, ignore translations up to 1.5 mm.
-		const float positionBlend = BinocularFollowBlend(center.GetDistance(m_binocularViewPosition),
-			0.0015f * (radius / 0.08f), dt, slowRate, fastRate, m_binocularPositionFollow);
+		const float rotationBlend = AimFollowBlend(angle, DEG2RAD(holdDegrees), dt, slowRate, fastRate, rotationFollow);
+		const float positionBlend = AimFollowBlend(center.GetDistance(position), holdMeters, dt, slowRate, fastRate, positionFollow);
 		if (rotationBlend > 0.f)
-			m_binocularViewRotation = Quat::CreateSlerp(m_binocularViewRotation, head, rotationBlend);
-		m_binocularViewPosition = Vec3::CreateLerp(m_binocularViewPosition, center, positionBlend);
+			rotation = Quat::CreateSlerp(rotation, target, rotationBlend);
+		position = Vec3::CreateLerp(position, center, positionBlend);
 	}
-	m_binocularViewValid = true;
+	valid = true;
+}
+
+void VRManager::UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold)
+{
+	const float baseMs = g_pGameCVars->vr_binocular_smoothing_ms;
+	if (baseMs <= 0.f)
+		m_binocularView.valid = false;
+	const float slowRate = 1000.f * zoomScale / max(0.01f, baseMs);
+	const float fastRate = max(1000.f / 12.f, 3000.f / max(0.01f, baseMs));
+	const float radius = hold * min(1.f, 0.125f / zoomScale);
+	// At the default 8x hold radius, ignore translations up to 1.5 mm.
+	m_binocularView.Update(head, center, gEnv->pTimer->GetRealFrameTime(), slowRate, fastRate,
+		radius, 0.0015f * (radius / 0.08f));
 }
 
 Matrix34 VRManager::GetBinocularCenterTransform() const
 {
 	const Matrix33 reference = GetReferenceTransform();
-	return Matrix34::Create(Vec3(1.f, 1.f, 1.f), Quat(reference) * m_binocularViewRotation,
-		reference * (m_binocularViewPosition - m_referencePosition));
+	return Matrix34::Create(Vec3(1.f, 1.f, 1.f), Quat(reference) * m_binocularView.rotation,
+		reference * (m_binocularView.position - m_referencePosition));
 }
 
 void VRManager::AwaitFrame()
@@ -237,7 +243,7 @@ void VRManager::AwaitFrame()
 				0.5f * (left.GetTranslation() + right.GetTranslation()), GetBinocularZoomScale(), 0.f);
 		}
 		else
-			m_binocularViewValid = false;
+			m_binocularView.valid = false;
 		m_binocularInverseDepth = 0.f;
 	}
 	m_prevViewYaw = m_updatedViewYaw;
@@ -573,7 +579,6 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 		}
 	}
 
-	Matrix34 adjustedControllerTransform = GetWorldControllerWeaponTransform(weaponHand);
 	if (IsWeaponHeldOnlyByOffHand(weapon->GetEntityId()))
 	{
 		Matrix34 trackedTransform = GetOffHandWeaponTransform();
@@ -582,16 +587,21 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 		return;
 	}
 
-	// if we are two-handing the weapon and it's not a pistol, apply a two hand orientation
-	if (m_offHandWeapon == weapon->GetEntityId() && weapon->GetEntity()->GetClass() != CItem::sSOCOMClass)
+	Matrix34 adjustedControllerTransform;
+	if (m_offHandWeapon == weapon->GetEntityId())
 	{
-		adjustedControllerTransform = GetTwoHandWeaponTransform();
-		if (weapon->GetTwoHandYawOffset() != 0)
+		const Matrix34 grip = m_stabilizedGrip.valid
+			? Matrix34(QuatT(m_stabilizedGrip.rotation, m_stabilizedGrip.position))
+			: GetTwoHandGripInStage(*weapon, weaponHand);
+		adjustedControllerTransform = GetBaseVRTransform(true) * StageToPlayer(grip);
+		if (weapon->GetEntity()->GetClass() != CItem::sSOCOMClass && weapon->GetTwoHandYawOffset() != 0)
 		{
-			float dir = g_pGameCVars->vr_weapon_hand == 1 ? 1 : -1;
+			float dir = weaponHand == 1 ? 1 : -1;
 			adjustedControllerTransform = adjustedControllerTransform * Matrix34::CreateRotationY(dir * weapon->GetTwoHandYawOffset() * gf_PI / 180.f);
 		}
 	}
+	else
+		adjustedControllerTransform = GetWorldControllerWeaponTransform(weaponHand);
 
 	Matrix34 inverseWeaponGripTransform = weapon->GetInverseGripTransform();
 	Matrix34 trackedTransform = adjustedControllerTransform * inverseWeaponGripTransform;
@@ -614,13 +624,17 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 	m_smoothedWeaponAngles = weaponAngles;
 }
 
+Matrix34 VRManager::StageToPlayer(const Matrix34& pose) const
+{
+	const Matrix33 reference = GetReferenceTransform();
+	Matrix34 result = reference * Matrix33(pose);
+	result.SetTranslation(reference * (pose.GetTranslation() - m_referencePosition));
+	return result;
+}
+
 Matrix34 VRManager::GetControllerTransform(int side)
 {
-	Matrix34 controllerTransform = gXR->GetInput()->GetControllerTransform(side);
-	Matrix33 refTransform = GetReferenceTransform();
-	Matrix34 adjustedControllerTransform = refTransform * (Matrix33)controllerTransform;
-	adjustedControllerTransform.SetTranslation(refTransform * (controllerTransform.GetTranslation() - m_referencePosition));
-	return adjustedControllerTransform;
+	return StageToPlayer(gXR->GetInput()->GetControllerTransform(side));
 }
 
 Matrix34 VRManager::GetWorldControllerTransform(int side)
@@ -632,33 +646,57 @@ Matrix34 VRManager::GetWorldControllerTransform(int side)
 
 Matrix34 VRManager::GetControllerWeaponTransform(int side)
 {
-	Matrix34 controllerTransform = gXR->GetInput()->GetControllerWeaponTransform(side);
-	Matrix33 refTransform = GetReferenceTransform();
-	Matrix34 adjustedControllerTransform = refTransform * (Matrix33)controllerTransform;
-	adjustedControllerTransform.SetTranslation(refTransform * (controllerTransform.GetTranslation() - m_referencePosition));
-	return adjustedControllerTransform;
+	return StageToPlayer(gXR->GetInput()->GetControllerWeaponTransform(side));
 }
 
-Matrix34 VRManager::GetTwoHandWeaponTransform()
+Matrix34 VRManager::GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand) const
 {
-	int weaponHand = g_pGameCVars->vr_weapon_hand;
-	int offHand = 1 - weaponHand;
+	OpenXRInput* input = gXR->GetInput();
+	// A supported pistol still points along the firing hand.
+	if (weapon.GetEntity()->GetClass() == CItem::sSOCOMClass)
+		return input->GetControllerWeaponTransform(weaponHand);
 
-	Matrix34 mainHandTransform = GetWorldControllerTransform(weaponHand);
-	Matrix34 offHandTransform = GetWorldControllerTransform(offHand);
+	Matrix34 mainHandTransform = input->GetControllerTransform(weaponHand);
+	const Matrix34 offHandTransform = input->GetControllerTransform(1 - weaponHand);
 
-	// build rotation from main hand towards off hand
+	// Coincident controllers or a parallel grip axis cannot define a rotation.
+	// Fall back to the firing hand instead of feeding a singular basis to the filter.
 	Vec3 fwd = offHandTransform.GetTranslation() - mainHandTransform.GetTranslation();
-	fwd.Normalize();
-	Vec3 right = mainHandTransform.GetColumn0().GetNormalized();
-	Vec3 up = right.Cross(fwd).GetNormalized();
-	right = fwd.Cross(up).GetNormalized();
+	Vec3 up = mainHandTransform.GetColumn0().Cross(fwd);
+	if (fwd.NormalizeSafe() < 0.001f || up.NormalizeSafe() < 0.001f)
+		return input->GetControllerWeaponTransform(weaponHand);
+	const Vec3 right = fwd.Cross(up).GetNormalized();
 	mainHandTransform.SetFromVectors(right, fwd, up, mainHandTransform.GetTranslation());
 
 	// Weapon bones are offset to what our grip pose is, so we need to rotate the pose a bit
 	Matrix33 correction = Matrix33::CreateRotationX(-gf_PI/2) * Matrix33::CreateRotationY(-gf_PI/2);
 
 	return mainHandTransform * correction;
+}
+
+int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
+{
+	const float smoothingMs = clamp_tpl(g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 300.f);
+	if (m_offHandWeapon && !m_mainHandReleased && smoothingMs > 0.f)
+	{
+		const int support = m_grippedWeapon == m_offHandWeapon ? GetHandSide(OFF_HAND) : GetPistolSupportHand();
+		CPlayer* player = GetLocalPlayer();
+		CWeapon* weapon = player ? player->GetWeapon(m_offHandWeapon) : nullptr;
+		if (support >= 0 && triggerDown[support] && gXR->GetInput()->HasControllerPose(1 - support)
+			&& gXR->ArePosesValid() && weapon && !weapon->IsModifying())
+		{
+			// Sample once per input update, even if both first-person slots render the same SOCOM.
+			const Matrix34 grip = GetTwoHandGripInStage(*weapon, 1 - support);
+			const float radius = clamp_tpl(g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f);
+			const float slowRate = 1000.f / max(0.01f, smoothingMs);
+			const float fastRate = max(slowRate, 1000.f / 35.f);
+			m_stabilizedGrip.Update(Quat(grip), grip.GetTranslation(), gEnv->pTimer->GetRealFrameTime(),
+				slowRate, fastRate, radius, 0.0015f * (radius / 0.12f));
+			return support;
+		}
+	}
+	ResetWeaponStabilization();
+	return -1;
 }
 
 Matrix34 VRManager::GetWorldControllerWeaponTransform(int side)
@@ -945,7 +983,7 @@ void VRManager::UpdateBinocularProjection()
 
 Matrix34 VRManager::GetBinocularEyeTransform(int eye) const
 {
-	if (m_binocularViewValid && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
+	if (m_binocularView.valid && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
 	{
 		Matrix34 view = GetBinocularCenterTransform();
 		const float offset = eye == 0 ? -m_binocularProjection.eyeOffset : m_binocularProjection.eyeOffset;
@@ -958,8 +996,8 @@ Matrix34 VRManager::GetBinocularEyeTransform(int eye) const
 	Matrix34 result = eye == 0 ? left : right;
 	Vec3 center = (left.GetTranslation() + right.GetTranslation()) * 0.5f;
 	Quat headRotation = Quat::CreateSlerp(Quat(left), Quat(right), 0.5f);
-	const Quat rotationOffset = m_binocularViewValid
-		? Quat(GetReferenceTransform()) * m_binocularViewRotation * headRotation.GetInverted()
+	const Quat rotationOffset = m_binocularView.valid
+		? Quat(GetReferenceTransform()) * m_binocularView.rotation * headRotation.GetInverted()
 		: Quat(IDENTITY);
 
 	// Scale the stereo baseline with the projection so that magnification
@@ -1101,7 +1139,8 @@ bool VRManager::RecalibrateView()
 	if (!gXR->ArePosesValid())
 		return false;
 
-	m_binocularViewValid = false;
+	m_binocularView.valid = false;
+	ResetWeaponStabilization();
 	Matrix34 hmdTransform = Matrix34(gXR->GetHmdTransform());
 
 	m_referencePosition = hmdTransform.GetTranslation();
@@ -1852,6 +1891,7 @@ void VRManager::DetachOffHandFromWeapon()
 	if (!m_offHandWeapon)
 		return;
 
+	ResetWeaponStabilization();
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* weapon = player ? player->GetWeapon(m_offHandWeapon) : nullptr;
 	if (weapon && weapon->GetOwnerId() == player->GetEntityId())
