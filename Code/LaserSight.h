@@ -20,11 +20,11 @@ namespace LaserSight
 		if (!emitter)
 			return;
 
+		// Hide is virtual. Always restore the emitter on a hit, even if its render
+		// flags don't reflect the previous Hide(true).
+		emitter->Hide(!hit);
 		if (!hit)
-		{
-			emitter->Hide(true);
 			return;
-		}
 
 		// A ray offset gives almost no clearance at grazing angles.
 		Vec3 normal = hit->n.GetNormalizedSafe(-direction);
@@ -38,13 +38,17 @@ namespace LaserSight
 		if (params)
 			scale *= onWeapon ? params->viewFoVScale : max(0.3f, params->viewFoVScale);
 
-		const Matrix34 world = Matrix34::CreateScale(Vec3(scale, scale, scale), position);
+		const Vec3 size(scale, scale, scale);
 		if (onWeapon)
+		{
+			const Matrix34 world = Matrix34::CreateScale(size, position);
 			entity.SetSlotLocalTM(slot, entity.GetWorldTM().GetInverted() * world);
+		}
 		else
-			entity.SetWorldTM(world);
-
-		if (emitter->GetRndFlags() & ERF_HIDDEN)
-			emitter->Hide(false);
+		{
+			// Keep the LAM hit in world space and apply particle scale to its slot.
+			entity.SetWorldTM(Matrix34::CreateTranslationMat(position));
+			entity.SetSlotLocalTM(slot, Matrix34::CreateScale(size));
+		}
 	}
 }

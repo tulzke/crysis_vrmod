@@ -500,7 +500,6 @@ void CLam::CreateLaserDot(const char *name, eGeometrySlot slot)
 	{
 		if (IParticleEmitter* emitter = entity->GetParticleEmitter(m_dotEffectSlot))
 		{
-			emitter->SetRndFlags(ERF_RENDER_ALWAYS, true);
 			emitter->SetViewDistUnlimited();
 			emitter->Hide(true); // Wait for the first hit.
 		}
@@ -812,7 +811,7 @@ void CLam::UpdateTPLaser(float frameTime, CItem* parent)
 void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 {
 	IEntity* dot = m_laserActivated && m_dotEffectSlot >= 0 ? m_pEntitySystem->GetEntity(m_pLaserEntityId) : nullptr;
-	if (dot && parent->GetEntity()->IsHidden())
+	if (dot && !parent->IsVRPresentationVisible())
 	{
 		if (IParticleEmitter* emitter = dot->GetParticleEmitter(m_dotEffectSlot))
 			emitter->Hide(true);
@@ -834,7 +833,16 @@ void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 	const float range = m_lamparams.laser_range[eIGS_FirstPerson];
 	const bool hasHit = range > 0.f && dir.NormalizeSafe() > 0.f && LaserSight::Trace(*parent, lamPos, dir * range, hit);
 	if (dot)
+	{
 		LaserSight::UpdateDot(*parent, *dot, m_dotEffectSlot, hasHit ? &hit : nullptr, dir);
+		static bool loggedPistolHit = false;
+		if (!loggedPistolHit && hasHit && parent->GetEntity()->GetClass() == CItem::sSOCOMClass)
+		{
+			loggedPistolHit = true;
+			CryLogAlways("[VR laser] SOCOM first hit %.2f m, slot %d, emitter %d", hit.dist,
+				m_dotEffectSlot, dot->GetParticleEmitter(m_dotEffectSlot) != nullptr);
+		}
+	}
 
 	if (hasHit && g_pGameCVars->i_debug_projectiles != 0)
 		gEnv->pRenderer->GetIRenderAuxGeom()->DrawSphere(hit.pt, 0.2f, ColorB(255,0,0));
