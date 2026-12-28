@@ -23,6 +23,39 @@
 namespace
 {
 	VRRenderer g_vrRendererImpl;
+
+	// CryEngine reserves a separate part of the depth buffer for nearest
+	// geometry (the weapon and hands). Observe it only during this eye's pass.
+	struct WeaponDepth
+	{
+		UINT width, height;
+		float range = 1.f;
+		bool inNearPass = false;
+		ComPtr<ID3D10DepthStencilView> view;
+	};
+	thread_local WeaponDepth* activeWeaponDepth = nullptr;
+
+	void STDMETHODCALLTYPE TrackWeaponViewport(ID3D10Device* device, UINT count, const D3D10_VIEWPORT* views)
+	{
+		if (WeaponDepth* depth = activeWeaponDepth)
+		{
+			const bool nearest = count == 1 && views && views->Width == depth->width
+				&& views->Height == depth->height && views->MinDepth == 0.f
+				&& views->MaxDepth > 0.f && views->MaxDepth < 1.f;
+			// The engine can bind its target before or after changing the viewport.
+			if (nearest || (depth->inNearPass && !depth->view))
+			{
+				ComPtr<ID3D10DepthStencilView> bound;
+				device->OMGetRenderTargets(0, nullptr, bound.GetAddressOf());
+				if (bound)
+					depth->view = bound;
+			}
+			if (nearest)
+				depth->range = views->MaxDepth;
+			depth->inNearPass = nearest;
+		}
+		hooks::CallOriginal(TrackWeaponViewport)(device, count, views);
+	}
 }
 
 VRRenderer* gVRRenderer = &g_vrRendererImpl;
@@ -123,6 +156,8 @@ void VRRenderer::Init()
 
 	ComPtr<ID3D10Device1> device;
 	swapChain->GetDevice(__uuidof(ID3D10Device1), (void**)device.ReleaseAndGetAddressOf());
+	hooks::InstallVirtualFunctionHook("ID3D10Device::RSSetViewports", static_cast<ID3D10Device*>(device.Get()),
+		&ID3D10Device::RSSetViewports, &TrackWeaponViewport);
 	m_gui.Init(device.Get());
 }
 
@@ -413,12 +448,20 @@ void VRRenderer::RenderWorld(CCamera& camera, SystemRenderFunc renderFunc, ISyst
 	m_viewCamOverridden = true;
 	ColorF black(0, 0, 0, 1);
 	gEnv->pRenderer->ClearBuffer(FRT_CLEAR_COLOR | FRT_CLEAR_IMMEDIATE, &black);
+	WeaponDepth depth{};
+	if (drawHelpers && gVR->IsWeaponMenuActive())
+	{
+		depth.width = gEnv->pRenderer->GetWidth();
+		depth.height = gEnv->pRenderer->GetHeight();
+		activeWeaponDepth = &depth;
+	}
 	renderFunc(pSystem);
+	activeWeaponDepth = nullptr;
 	if (drawHelpers)
 	{
 		gVR->DrawGrenadeArc();
 		if (gVR->IsWeaponMenuActive())
-			gVR->DrawWeaponAccessories(camera);
+			gVR->DrawWeaponAccessories(camera, m_gui.GetWeaponMenuFont(), depth.view.Get(), depth.range);
 		else if (!m_scopeActive)
 			DrawCrosshair();
 	}

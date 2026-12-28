@@ -110,7 +110,8 @@ public:
 	bool IsWeaponMenuHidden(EntityId id) const { return id && id == m_weaponMenu.hidden; }
 	int GetWeaponMenuHand() const { return m_weaponMenu.pointer; }
 	void UpdateWeaponAccessories(bool valid, bool triggerDown);
-	void DrawWeaponAccessories(const CCamera& camera) const;
+	void DrawWeaponAccessories(const CCamera& camera, struct ImFont* font,
+		ID3D10DepthStencilView* depth, float depthRange) const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
 	void ResetWeaponGrip();
@@ -228,7 +229,7 @@ private:
 
 	struct AccessoryControl
 	{
-		struct Option { string id; wstring label; };
+		struct Option { string id, label; };
 		string name, bone;
 		std::vector<Option> options;
 		int selected = 0;

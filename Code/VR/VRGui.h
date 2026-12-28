@@ -13,6 +13,7 @@ public:
     void ClickedNoFocus();
 
     void Render(bool binocularDot);
+    ImFont* GetWeaponMenuFont() const { return m_fontH1; }
 
 private:
     void SetupStyle(float scale);
@@ -26,7 +27,7 @@ private:
 
     void CloseSettingsMenu();
 
-    ImFont* LoadFont(const char* filename, float x);
+    ImFont* LoadFont(const char* filename, float x, const unsigned short* ranges = nullptr);
 
     float m_currentScale = 0.0f;
     bool m_settingsMenuOpen = false;

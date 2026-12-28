@@ -135,6 +135,10 @@ void VRRenderUtils::Init(ID3D10Device* device)
 	dsd.DepthEnable = FALSE;
 	dsd.StencilEnable = FALSE;
 	CHECK_D3D10(m_device->CreateDepthStencilState(&dsd, m_disableDepth.ReleaseAndGetAddressOf()));
+	dsd.DepthEnable = TRUE;
+	dsd.DepthFunc = D3D10_COMPARISON_LESS_EQUAL;
+	dsd.DepthWriteMask = D3D10_DEPTH_WRITE_MASK_ZERO;
+	CHECK_D3D10(m_device->CreateDepthStencilState(&dsd, m_readOnlyDepth.ReleaseAndGetAddressOf()));
 }
 
 void VRRenderUtils::Shutdown()
@@ -145,6 +149,7 @@ void VRRenderUtils::Shutdown()
 	m_scopeShader.Reset();
 	m_scopeSampler.Reset();
 	m_disableDepth.Reset();
+	m_readOnlyDepth.Reset();
 	m_srcAlphaBlend.Reset();
 	m_NoBlend.Reset();
 	m_rasterizerState.Reset();

@@ -4,13 +4,14 @@
 #include "Game.h"
 #include "GameCVars.h"
 #include "HandPoses.h"
-#include "IFont.h"
-#include "IRenderAuxGeom.h"
-#include "IUIDraw.h"
+#include "ICryPak.h"
 #include "OpenXRRuntime.h"
 #include "Player.h"
 #include "VRRenderer.h"
+#include "VRRenderUtils.h"
 #include "Weapon.h"
+#include <imgui.h>
+#include <backends/imgui_impl_dx10.h>
 
 namespace
 {
@@ -49,6 +50,94 @@ namespace
 	int SelectedOption(int row, int current, int count)
 	{
 		return row ? row - 1 : (current + 1) % count;
+	}
+
+	// VRMod ships an English game_text_messages.xml with edited tutorials. Read
+	// the original vocabulary without replacing any entries in the global HUD.
+	// Some item IDs differ in case from the label (LAMRifleFlashLight).
+	using LabelTable = std::map<string, string, stl::less_stricmp<string>>;
+
+	void LoadGameLabels(const char* language, LabelTable& labels)
+	{
+		// Resolve against the base game, including installations outside the
+		// default directory. The archive is opened read-only, never mounted.
+		string filename;
+		filename.Format("Localized/%s.pak", language);
+		char path[ICryPak::g_nMaxPath];
+		if (!gEnv->pCryPak->AdjustFileName(filename.c_str(), path, ICryPak::FLAGS_IGNORE_MOD_DIRS | ICryPak::FLAGS_COPY_DEST_ALWAYS))
+			return;
+		_smart_ptr<ICryArchive> archive = gEnv->pCryPak->OpenArchive(path,
+			ICryArchive::FLAGS_READ_ONLY | ICryArchive::FLAGS_RELATIVE_PATHS_ONLY | ICryArchive::FLAGS_IGNORE_MODS);
+		if (!archive)
+			return;
+		auto file = archive->FindFile("Languages/game_text_messages.xml");
+		if (!file)
+			file = archive->FindFile("languages\\game_text_messages.xml");
+		if (!file)
+			return;
+		std::vector<char> xml(size_t(archive->GetFileSize(file)) + 1, 0);
+		if (archive->ReadFile(file, xml.data()) != 0)
+			return;
+		XmlNodeRef book = gEnv->pSystem->LoadXmlFromString(xml.data());
+		XmlNodeRef sheet = book ? book->findChild("Worksheet") : XmlNodeRef();
+		XmlNodeRef table = sheet ? sheet->findChild("Table") : XmlNodeRef();
+		if (!table)
+			return;
+		for (int i = 0; i < table->getChildCount(); ++i)
+		{
+			XmlNodeRef row = table->getChild(i);
+			if (!row->isTag("Row"))
+				continue;
+			// SpreadsheetML omits empty cells. Column B holds the label key,
+			// S holds the translation (D is the original English).
+			const char* key = nullptr;
+			int column = 0;
+			for (int j = 0; j < row->getChildCount(); ++j)
+			{
+				XmlNodeRef cell = row->getChild(j);
+				++column;
+				if (cell->haveAttr("ss:Index"))
+					cell->getAttr("ss:Index", column);
+				if (column != 2 && column != 19)
+					continue;
+				XmlNodeRef data = cell->findChild("Data");
+				if (!data || !*data->getContent())
+					continue;
+				if (column == 2)
+					key = data->getContent();
+				else if (key)
+					labels[key] = data->getContent();
+			}
+		}
+	}
+
+	string AccessoryLabel(const CHUD::SWeaponAccessorySlot::Option& option)
+	{
+		static string cachedLanguage;
+		static LabelTable labels;
+		const char* language = gEnv->pSystem->GetLocalizationManager()->GetLanguage();
+		if (language && cachedLanguage != language)
+		{
+			cachedLanguage = language;
+			labels.clear();
+			if (stricmp(language, "English") != 0)
+			{
+				LoadGameLabels(language, labels);
+				CryLogAlways("[VR accessories] %s: %u translated labels from the game", language, (unsigned)labels.size());
+			}
+		}
+		const char* key = option.label.c_str();
+		const auto found = labels.find(*key == '@' ? key + 1 : key);
+		if (found != labels.end())
+			return found->second;
+
+		const wchar_t* text = g_pGame->GetHUD()->LocalizeWithParams(option.label.c_str(), false);
+		const int bytes = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+		if (bytes <= 1)
+			return option.id;
+		std::vector<char> utf8(bytes);
+		WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8.data(), bytes, nullptr, nullptr);
+		return utf8.data();
 	}
 }
 
@@ -97,12 +186,7 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 		control.bone = slot.bone;
 		control.offset = ControlOffset(slot, menu.pointer);
 		for (const auto& option : slot.options)
-		{
-			const wchar_t* label = g_pGame->GetHUD()->LocalizeWithParams(option.label.c_str(), false);
-			if (!*label)
-				label = g_pGame->GetHUD()->LocalizeWithParams(option.id.c_str(), false);
-			control.options.push_back({option.id, label});
-		}
+			control.options.push_back({option.id, AccessoryLabel(option)});
 		menu.controls.push_back(std::move(control));
 	}
 	if (menu.hidden)
@@ -208,49 +292,120 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 	hud->HandleFSCommand("WeaponAccessory", command.c_str());
 }
 
-void VRManager::DrawWeaponAccessories(const CCamera& camera) const
+namespace
+{
+	ImU32 HudColor(int rgb, int alpha)
+	{
+		return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha);
+	}
+
+	struct RowDepth
+	{
+		ID3D10Device* device;
+		D3D10_VIEWPORT viewport;
+	};
+
+	void SetRowDepth(const ImDrawList*, const ImDrawCmd* cmd)
+	{
+		const auto& row = *static_cast<const RowDepth*>(cmd->UserCallbackData);
+		row.device->OMSetDepthStencilState(gVRRenderUtils->ReadOnlyDepth(), 0);
+		row.device->RSSetViewports(1, &row.viewport);
+	}
+
+	float ProjectDepth(float distance, float nearPlane, float farPlane, float range)
+	{
+		return range * (farPlane / (farPlane - nearPlane)) * (1.f - nearPlane / distance);
+	}
+
+	bool CompatibleTargets(ID3D10View* color, ID3D10View* depth)
+	{
+		D3D10_TEXTURE2D_DESC desc[2] = {};
+		for (int i = 0; i < 2; ++i)
+		{
+			ComPtr<ID3D10Resource> resource;
+			(i ? depth : color)->GetResource(resource.GetAddressOf());
+			ComPtr<ID3D10Texture2D> texture;
+			if (FAILED(resource.As(&texture)))
+				return false;
+			texture->GetDesc(&desc[i]);
+		}
+		return desc[0].Width == desc[1].Width && desc[0].Height == desc[1].Height
+			&& desc[0].SampleDesc.Count == desc[1].SampleDesc.Count
+			&& desc[0].SampleDesc.Quality == desc[1].SampleDesc.Quality;
+	}
+
+	void DrawLabel(ImDrawList& draw, ImFont& font, const char* text, ImVec2 center, float width, float height)
+	{
+		// Choose a whole-word break that maximizes the legible size. Automatic
+		// wrapping can put the closing parenthesis on a third line in Russian.
+		auto measure = [&](const char* start, const char* end)
+		{
+			return font.CalcTextSizeA(1.f, FLT_MAX, 0, start, end).x;
+		};
+		const char* split = nullptr;
+		float size = min(height * 0.62f, width / max(0.01f, measure(text, nullptr)));
+		for (const char* space = strchr(text, ' '); space; space = strchr(space + 1, ' '))
+		{
+			const float longest = max(measure(text, space), measure(space + 1, nullptr));
+			const float fit = min(height * 0.43f, width / max(0.01f, longest));
+			if (fit > size)
+			{
+				size = fit;
+				split = space;
+			}
+		}
+		auto line = [&](const char* start, const char* end, float y)
+		{
+			const ImVec2 pos(center.x - 0.5f * size * measure(start, end), y);
+			draw.AddText(&font, size, ImVec2(pos.x + 1, pos.y + 1), IM_COL32(0, 0, 0, 190), start, end);
+			draw.AddText(&font, size, pos, HudColor(g_pGameCVars->hud_colorText, 255), start, end);
+		};
+		line(text, split, center.y - (split ? size : size * 0.5f));
+		if (split)
+			line(split + 1, nullptr, center.y);
+	}
+}
+
+void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
+	ID3D10DepthStencilView* depth, float depthRange) const
 {
 	const auto& menu = m_weaponMenu;
-	if (!menu.visible)
+	if (!menu.visible || !font || !m_device || !gVRRenderUtils->ReadOnlyDepth())
 		return;
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* model = player ? player->GetWeapon(menu.model) : nullptr;
 	if (!model)
 		return;
 
-	IRenderer* renderer = gEnv->pRenderer;
-	IRenderAuxGeom* geom = renderer->GetIRenderAuxGeom();
-	IFFont* font = gEnv->pCryFont->GetFont("default");
-	IUIDraw* ui = g_pGame->GetIGameFramework()->GetIUIDraw();
-	if (!geom || !font || !ui)
-		return;
-
-	const auto previous = geom->GetRenderFlags();
-	SAuxGeomRenderFlags flags;
-	flags.SetMode2D3DFlag(e_Mode3D);
-	flags.SetDepthTestFlag(e_DepthTestOff);
-	flags.SetDepthWriteFlag(e_DepthWriteOff);
-	flags.SetCullMode(e_CullModeNone);
-	flags.SetAlphaBlendMode(e_AlphaBlended);
-	geom->SetRenderFlags(flags);
-
-	const int rgb = g_pGameCVars->hud_colorLine;
-	const ColorB accent((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
-	const ColorB panel(8, 24, 32, 225), highlight(163, 238, 255), ink(6, 26, 34);
-	const Vec3& right = menu.right;
-	const Vec3& up = menu.up;
-	auto rectangle = [&](const Vec3& center, float w, float h, const ColorB& color)
+	// Use a stand-alone draw list. Do not start a second interactive ImGui frame
+	// or consume any input. The backend restores the viewport and depth state.
+	ImGui_ImplDX10_NewFrame();
+	const UINT width = gEnv->pRenderer->GetWidth(), height = gEnv->pRenderer->GetHeight();
+	const float focal = 0.5f * height / tanf(camera.GetFov() * 0.5f);
+	const Matrix34 view = camera.GetMatrix().GetInvertedFast();
+	const Matrix34 world = model->GetEntity()->GetWorldTM();
+	const float nearPlane = depthRange < 1.f ? DRAW_NEAREST_MIN : camera.GetNearPlane();
+	const float farPlane = depthRange < 1.f ? DRAW_NEAREST_MAX : camera.GetFarPlane();
+	ImDrawList draw(ImGui::GetDrawListSharedData());
+	draw._ResetForNewFrame();
+	draw.PushTextureID(font->ContainerAtlas->TexID);
+	draw.PushClipRect(ImVec2(0, 0), ImVec2(float(width), float(height)));
+	auto project = [&](const Vec3& p)
 	{
-		const Vec3 r = right * w, u = up * h;
-		const Vec3 corners[] = {center - r - u, center - r + u, center + r + u, center + r - u};
-		const uint16 indices[] = {0, 1, 2, 0, 2, 3};
-		geom->DrawTriangles(corners, 4, indices, 6, color);
+		return ImVec2(0.5f * width + focal * p.x / p.y, 0.5f * height - focal * p.z / p.y);
+	};
+	auto setDepth = [&](float distance)
+	{
+		// Each row faces the eye. A constant viewport depth puts the entire
+		// row, including its glyphs and highlights, on the same physical plane.
+		const float z = ProjectDepth(distance, nearPlane, farPlane, depthRange);
+		RowDepth state{m_device.Get(), {0, 0, width, height, z, z}};
+		draw.AddCallback(SetRowDepth, &state, sizeof(state));
 	};
 
-	struct Caption { Vec3 position; const wchar_t* text; bool hot; };
-	std::vector<Caption> captions;
-	// The first-person model may have moved in PostUpdateView since the input sample.
-	const Matrix34 world = model->GetEntity()->GetWorldTM();
+	const int line = g_pGameCVars->hud_colorLine;
+	const int over = g_pGameCVars->hud_colorOver;
+	const ImU32 accent = HudColor(g_pGameCVars->hud_colorText, 220);
 	auto anchorOf = [&](const AccessoryControl& control)
 	{
 		return model->GetSlotHelperPos(CItem::eIGS_FirstPerson, control.bone.c_str(), true);
@@ -261,83 +416,102 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera) const
 		const Vec3 anchor = anchorOf(control);
 		const Vec3 button = anchor + world.TransformVector(control.offset);
 		const bool expanded = i == menu.expanded;
-		// Avoid drawing other labels through the expanded list.
 		if (!expanded && menu.expanded >= 0)
 		{
 			const auto& open = menu.controls[menu.expanded];
 			const Vec3 offset = button - (anchorOf(open) + world.TransformVector(open.offset));
-			const float down = -offset.Dot(up);
-			if (fabsf(offset.Dot(right)) < halfWidth * 2 && down > -rowPitch
+			const float down = -offset.Dot(menu.up);
+			if (fabsf(offset.Dot(menu.right)) < halfWidth * 2 && down > -rowPitch
 				&& down < rowPitch * (open.options.size() + 1))
 				continue;
 		}
-		geom->DrawLine(anchor, accent, button, accent, 2.f);
-		geom->DrawSphere(anchor, 0.0035f, accent, false);
+
+		const Vec3 base = view.TransformPoint(button);
+		const Vec3 mount = view.TransformPoint(anchor);
+		if (base.y <= nearPlane)
+			continue;
+		// Stop the connector at the button edge. An open list can cover any
+		// mount, so keep the translucent rows free of connectors while browsing.
+		if (menu.expanded < 0 && mount.y > nearPlane)
+		{
+			const ImVec2 from = project(mount), to = project(base);
+			const float dx = from.x - to.x, dy = from.y - to.y;
+			const float extent = max(fabsf(dx) / halfWidth, fabsf(dy) / halfHeight) * base.y / focal;
+			if (extent > 1.f)
+			{
+				setDepth(mount.y);
+				draw.AddLine(from, ImVec2(to.x + dx / extent, to.y + dy / extent), HudColor(line, 220), 2.f);
+				draw.AddCircleFilled(from, 0.0035f * focal / mount.y, accent);
+			}
+		}
+
 		const int last = expanded ? (int)control.options.size() : 0;
 		for (int row = 0; row <= last; ++row)
 		{
-			const Vec3 center = button - up * (row * rowPitch);
+			const Vec3 center = view.TransformPoint(button - menu.up * (row * rowPitch));
+			if (center.y <= nearPlane)
+				continue;
+			setDepth(center.y);
+			const ImVec2 p = project(center);
+			const float pixels = focal / center.y;
+			const float w = pixels * halfWidth, h = pixels * halfHeight;
+			const ImVec2 lo(p.x - w, p.y - h), hi(p.x + w, p.y + h);
 			const bool hot = expanded && row == menu.hovered;
 			const bool current = row == control.selected + 1;
-			const ColorB edge = hot ? ink : accent;
-			rectangle(center, halfWidth, halfHeight, hot ? highlight : panel);
+			const float stroke = max(1.f, pixels * 0.001f);
+			draw.AddRectFilled(lo, hi, hot ? HudColor(over, 180) : HudColor(line, 135));
+			draw.AddRect(lo, hi, hot ? HudColor(over, 255) : HudColor(line, 225), 0, 0, stroke);
 			if (!row || current)
-				rectangle(center - right * (halfWidth - 0.002f), 0.002f, halfHeight, edge);
+				draw.AddRectFilled(lo, ImVec2(lo.x + 3.f * stroke, hi.y), accent);
 			if (!row)
 			{
-				const Vec3 arrow = center + right * (halfWidth - 0.009f);
-				const Vec3 left = arrow - right * 0.004f + up * 0.002f;
-				const Vec3 tip = arrow - up * 0.002f;
-				geom->DrawTriangle(left, edge, tip, edge, left + right * 0.008f, edge);
+				const float x = hi.x - 0.009f * pixels;
+				const float r = pixels * 0.004f;
+				draw.AddTriangleFilled(ImVec2(x - r, p.y - r * 0.5f), ImVec2(x + r, p.y - r * 0.5f),
+					ImVec2(x, p.y + r * 0.5f), accent);
 			}
 			int index = row ? row - 1 : control.selected;
-			// An empty mount is more useful if the button names what can be fitted.
 			if (!row && control.options[index].id == "NoAttachment" && control.name != "attachment_top")
 			{
 				index = 1;
-				const Vec3 plus = center - right * (halfWidth - 0.010f);
-				rectangle(plus, 0.004f, 0.0008f, edge);
-				rectangle(plus, 0.0008f, 0.004f, edge);
+				const float x = lo.x + 0.010f * pixels, r = 0.004f * pixels;
+				draw.AddLine(ImVec2(x - r, p.y), ImVec2(x + r, p.y), accent, stroke * 1.5f);
+				draw.AddLine(ImVec2(x, p.y - r), ImVec2(x, p.y + r), accent, stroke * 1.5f);
 			}
-			captions.push_back({center, control.options[index].label.c_str(), hot});
+			DrawLabel(draw, *font, control.options[index].label.c_str(), p,
+				2.f * w - pixels * (row ? 0.012f : 0.028f), 2.f * h);
 		}
 	}
-	geom->Flush();
-	geom->SetRenderFlags(previous);
+	draw.PopClipRect();
+	draw.PopTextureID();
+	if (draw.VtxBuffer.empty())
+		return;
+	ImDrawData data;
+	data.DisplaySize = ImVec2(float(width), float(height));
+	data.FramebufferScale = ImVec2(1.f, 1.f);
+	data.AddDrawList(&draw);
+	data.Valid = true;
 
-	// Like HUD tag names, use the game's Unicode font in real pixels. The two
-	// eyes have separate cameras and share the same world-space touch targets.
-	const float screenX = renderer->GetWidth() * 0.5f, screenY = renderer->GetHeight() * 0.5f;
-	const float focal = screenY / tanf(camera.GetFov() * 0.5f);
-	const Matrix34 view = camera.GetMatrix().GetInvertedFast();
-	const vector2f oldSize = font->GetSize();
-	const bool realPixels = font->UsingRealPixels(), sameSize = font->GetSameSize();
-	ui->PreRender();
-	font->UseRealPixels(true);
-	font->SetSameSize(false);
-	for (const auto& caption : captions)
+	// Post-processing may have unbound the first-person depth view.
+	ComPtr<ID3D10RenderTargetView> target;
+	ComPtr<ID3D10DepthStencilView> original;
+	m_device->OMGetRenderTargets(1, target.GetAddressOf(), original.GetAddressOf());
+	if (!target)
+		return;
+	const bool rebind = depth && depth != original.Get() && CompatibleTargets(target.Get(), depth);
+	static bool loggedDepth = false;
+	if (!loggedDepth)
 	{
-		const Vec3 pos = view.TransformPoint(caption.position);
-		if (pos.y <= camera.GetNearPlane())
-			continue;
-		const float pixels = focal / pos.y;
-		const float size = pixels * 0.019f;
-		font->SetSize(vector2f(size, size));
-		vector2f dim = font->GetTextSizeW(caption.text);
-		const float width = pixels * (2 * halfWidth - 0.028f);
-		if (dim.x > width)
-		{
-			const float fit = size * width / dim.x;
-			font->SetSize(vector2f(fit, fit));
-			dim = font->GetTextSizeW(caption.text);
-		}
-		font->SetColor(caption.hot ? ColorF(0.02f, 0.08f, 0.1f, 1.f) : ColorF(1.f, 1.f, 1.f, 1.f));
-		font->DrawStringW(screenX + pos.x * pixels - dim.x * 0.5f,
-			screenY - pos.z * pixels - dim.y * 0.5f, caption.text);
+		CryLogAlways("[VR accessories] %ux%u, depth range 0..%.4f, target %s", width, height, depthRange,
+			rebind ? "first-person" : original ? "current" : "unavailable");
+		loggedDepth = true;
 	}
-	font->SetColor(ColorF(1.f, 1.f, 1.f, 1.f));
-	font->SetSize(oldSize);
-	font->SetSameSize(sameSize);
-	font->UseRealPixels(realPixels);
-	ui->PostRender();
+	if (rebind)
+	{
+		D3D10StateGuard guard(m_device.Get());
+		m_device->OMSetRenderTargets(1, target.GetAddressOf(), depth);
+		ImGui_ImplDX10_RenderDrawData(&data);
+	}
+	else
+		ImGui_ImplDX10_RenderDrawData(&data);
 }

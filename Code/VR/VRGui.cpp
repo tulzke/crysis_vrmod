@@ -102,7 +102,9 @@ void VRGui::ReloadFonts(float scale)
 
 	LoadFont("fonts/DroidSans.ttf", 20 * scale);
 	m_fontText = LoadFont("fonts/Karla-Regular.ttf", 16 * scale);
-	m_fontH1 = LoadFont("fonts/Roboto-Medium.ttf", 32 * scale);
+	// Weapon controls share this font and use the active game's localized labels.
+	static const ImWchar weaponRanges[] = { 0x20, 0x024f, 0x0400, 0x052f, 0x2000, 0x206f, 0 };
+	m_fontH1 = LoadFont("fonts/Roboto-Medium.ttf", 32 * scale, weaponRanges);
 	m_fontH2 = LoadFont("fonts/Roboto-Medium.ttf", 26 * scale);
 	m_fontH3 = LoadFont("fonts/Roboto-Medium.ttf", 20 * scale);
 
@@ -452,7 +454,7 @@ void VRGui::CloseSettingsMenu()
 	}
 }
 
-ImFont* VRGui::LoadFont(const char* filename, float fontSize)
+ImFont* VRGui::LoadFont(const char* filename, float fontSize, const unsigned short* ranges)
 {
 	CCryFile file;
 	if (!file.Open(filename, "rb"))
@@ -465,5 +467,5 @@ ImFont* VRGui::LoadFont(const char* filename, float fontSize)
 	void* data = IM_ALLOC(dataSize);
 	file.ReadRaw(data, dataSize);
 
-	return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, dataSize, fontSize);
+	return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, dataSize, fontSize, nullptr, ranges);
 }

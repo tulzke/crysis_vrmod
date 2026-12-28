@@ -54,6 +54,7 @@ public:
     void CopyEyeToScreenMirror(ID3D10ShaderResourceView* eyeTexture, const RectF& bounds);
 	bool CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size);
 	void DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, const ScopeProjection& scope, const Vec4& bounds);
+	ID3D10DepthStencilState* ReadOnlyDepth() const { return m_readOnlyDepth.Get(); }
 
 private:
     ComPtr<ID3D10Device> m_device;
@@ -69,6 +70,7 @@ private:
     ComPtr<ID3D10BlendState> m_srcAlphaBlend;
     ComPtr<ID3D10BlendState> m_NoBlend;
     ComPtr<ID3D10DepthStencilState> m_disableDepth;
+	ComPtr<ID3D10DepthStencilState> m_readOnlyDepth;
 };
 
 extern VRRenderUtils* gVRRenderUtils;
