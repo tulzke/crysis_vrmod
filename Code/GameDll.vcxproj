@@ -505,6 +505,7 @@
     <ClCompile Include="VR\VRScope.cpp" />
     <ClCompile Include="VR\VRManager.cpp" />
     <ClCompile Include="VR\VRWeaponEquipment.cpp" />
+    <ClCompile Include="VR\VRWeaponAccessories.cpp" />
     <ClCompile Include="VR\VRGrenades.cpp" />
     <ClCompile Include="VR\VRManualReload.cpp" />
     <ClCompile Include="VR\VRPistolReload.cpp" />

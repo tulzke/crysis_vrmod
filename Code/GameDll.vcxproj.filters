@@ -701,6 +701,9 @@
     <ClCompile Include="VR\VRManualReload.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
+    <ClCompile Include="VR\VRWeaponAccessories.cpp">
+      <Filter>VR Mod</Filter>
+    </ClCompile>
     <ClCompile Include="VR\VRPistolReload.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>

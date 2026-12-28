@@ -407,7 +407,8 @@ bool CWeapon::OnActionModify(EntityId actorId, const ActionId& actionId, int act
 	bool isOffHandSelected = false;
 	GetOffHandInfo(this,isOffHandSelected,&offHandWeapon);
 
-	if (!IsBusy() && !isOffHandSelected)
+	const bool vrMenu = gVR->IsWeaponMenuOwner(GetEntityId());
+	if ((!IsBusy() && !isOffHandSelected) || (vrMenu && m_modifying))
 	{
 		if (m_fm)
 			m_fm->StopFire();
@@ -417,6 +418,18 @@ bool CWeapon::OnActionModify(EntityId actorId, const ActionId& actionId, int act
 
 		if(m_weaponRaised)
 			RaiseWeapon(false,true);
+
+		// In VR the tracked grip stays in control. Do not start the scripted pose or depth-of-field transition.
+		if (vrMenu)
+		{
+			m_modifying = !m_modifying;
+			SAFE_HUD_FUNC(WeaponAccessoriesInterface(m_modifying));
+			if (m_modifying)
+				GetGameObject()->InvokeRMI(CItem::SvRequestEnterModify(), CItem::EmptyParams(), eRMI_ToServer);
+			else
+				GetGameObject()->InvokeRMI(CItem::SvRequestLeaveModify(), CItem::EmptyParams(), eRMI_ToServer);
+			return true;
+		}
 
 		if (m_modifying && !m_transitioning)
 		{

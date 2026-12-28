@@ -115,6 +115,7 @@ void VRManager::Shutdown()
 	m_pistolRig = PistolRig{};
 	m_shotgunGrip = ShotgunGrip{};
 	m_manualReload = ReloadInteraction{};
+	m_weaponMenu = WeaponMenu{};
 	m_rightPistolSupportCharacter = nullptr;
 	m_rightPistolSupportReady = false;
 
@@ -540,7 +541,8 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 		return;
 
 	CWeapon* weapon = player->GetWeapon(player->GetCurrentItemId());
-	if (!weapon || weapon->IsModifying() || (!gVRRenderer->ShouldRenderVR() && !weapon->IsZoomed() && !weapon->IsZooming()))
+	if (!weapon || (weapon->IsModifying() && !IsWeaponMenuOwner(weapon->GetEntityId()))
+		|| (!gVRRenderer->ShouldRenderVR() && !weapon->IsZoomed() && !weapon->IsZooming()))
 		return;
 
 	if (slave)
@@ -1339,7 +1341,8 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		isMainHand = side == pistolHand;
 		offHandFollowsGun = m_offHandWeapon == weapon->GetEntityId();
 	}
-	const bool handDetached = IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
+	const bool pointing = IsWeaponMenuModel(weapon->GetEntityId()) && side == m_weaponMenu.pointer;
+	const bool handDetached = pointing || IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
 	QuatT reloadWrist;
 	if (GetManualReloadWrist(*weapon, side, reloadWrist))
 	{
@@ -1408,6 +1411,11 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	skeleton->SetPostProcessQuat(elbowJointId, elbowJoint);
 	skeleton->SetPostProcessQuat(handJointId, handJoint);
 
+	if (pointing)
+	{
+		ApplyPointingPose(side, *skeleton);
+		return;
+	}
 	if (ApplyManualReloadFingers(*weapon, side, *skeleton))
 		return;
 	if (pistolHand < 0 && !handDetached && weapon->UsesVRManualReload() && g_pGameCVars->vr_weapon_hand == 0)
@@ -1792,6 +1800,14 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 
 void VRManager::ResetWeaponGrip()
 {
+	if (IsWeaponMenuActive())
+	{
+		CPlayer* player = GetLocalPlayer();
+		if (CWeapon* weapon = player ? player->GetWeapon(m_weaponMenu.weapon) : nullptr)
+			weapon->ResetAccessoriesScreen(player);
+		if (IsWeaponMenuActive())
+			EndWeaponAccessories();
+	}
 	CancelManualReload();
 	if (m_weaponEquipment.HasWeapon())
 	{

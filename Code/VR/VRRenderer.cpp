@@ -417,7 +417,9 @@ void VRRenderer::RenderWorld(CCamera& camera, SystemRenderFunc renderFunc, ISyst
 	if (drawHelpers)
 	{
 		gVR->DrawGrenadeArc();
-		if (!m_scopeActive)
+		if (gVR->IsWeaponMenuActive())
+			gVR->DrawWeaponAccessories(camera);
+		else if (!m_scopeActive)
 			DrawCrosshair();
 	}
 

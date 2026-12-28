@@ -102,6 +102,16 @@ public:
 	void CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weapon);
 	ISkeletonPose* GetRightPistolSupportPose() const;
 
+	bool BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::SWeaponAccessorySlot>& slots);
+	void EndWeaponAccessories();
+	bool IsWeaponMenuActive() const { return m_weaponMenu.weapon != 0; }
+	bool IsWeaponMenuOwner(EntityId id) const { return id && id == m_weaponMenu.weapon; }
+	bool IsWeaponMenuModel(EntityId id) const { return id && id == m_weaponMenu.model; }
+	bool IsWeaponMenuHidden(EntityId id) const { return id && id == m_weaponMenu.hidden; }
+	int GetWeaponMenuHand() const { return m_weaponMenu.pointer; }
+	void UpdateWeaponAccessories(bool valid, bool triggerDown);
+	void DrawWeaponAccessories(const CCamera& camera) const;
+
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
 	void ResetWeaponGrip();
 	bool UsesIndependentPistolGrip(const CItem& item) const;
@@ -215,6 +225,26 @@ private:
 	float m_hmdReferenceHeight = 0;
 
 	bool m_wasInMenu = false;
+
+	struct AccessoryControl
+	{
+		struct Option { string id; wstring label; };
+		string name, bone;
+		std::vector<Option> options;
+		int selected = 0;
+		Vec3 offset = Vec3(ZERO);
+	};
+	struct WeaponMenu
+	{
+		// The engine always modifies the master, even if only its paired pistol is drawn.
+		EntityId weapon = 0, model = 0, hidden = 0;
+		int pointer = -1;
+		std::vector<AccessoryControl> controls;
+		int expanded = -1, hovered = -1;
+		bool triggerReady = false;
+		bool visible = false;
+		Vec3 right = Vec3(ZERO), up = Vec3(ZERO);
+	} m_weaponMenu;
 
 	enum class WeaponSlot { Shoulder, Hip, Explosives, None };
 	WeaponSlot GetWeaponSlot();

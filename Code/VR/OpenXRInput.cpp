@@ -174,6 +174,9 @@ void OpenXRInput::Update()
 
 	UpdateControllerPoses();
 	UpdateGripAmount();
+	if (gVR->IsWeaponMenuActive() && (syncResult != XR_SUCCESS || g_pGame->GetMenu()->IsMenuActive()
+		|| g_pGame->GetMenu()->IsLoadingScreenActive() || gEnv->pSystem->IsSerializingFile()))
+		gVR->UpdateWeaponAccessories(false, false);
 	if (syncResult != XR_SUCCESS)
 	{
 		PauseWeaponInput();
@@ -181,7 +184,8 @@ void OpenXRInput::Update()
 	}
 
 	float pointerX, pointerY;
-	if (CalcControllerHudIntersection(g_pGameCVars->vr_weapon_hand, pointerX, pointerY))
+	if ((!gVR->IsWeaponMenuActive() || g_pGame->GetMenu()->IsMenuActive())
+		&& CalcControllerHudIntersection(g_pGameCVars->vr_weapon_hand, pointerX, pointerY))
 	{
 		m_hudMousePosSamples[m_curMouseSampleIdx].x = pointerX;
 		m_hudMousePosSamples[m_curMouseSampleIdx].y = pointerY;
@@ -768,9 +772,21 @@ void OpenXRInput::UpdateMenuActions()
 
 void OpenXRInput::UpdateHUDActions()
 {
+	const bool weaponMenu = gVR->IsWeaponMenuActive();
 	UpdatePlayerMovement();
 	UpdateBooleanAction(m_menu);
 	UpdateBooleanAction(m_suitMenu);
+	if (gVR->IsWeaponMenuActive())
+	{
+		const int side = gVR->GetWeaponMenuHand();
+		const auto trigger = ReadBooleanAction(side == g_pGameCVars->vr_weapon_hand ? m_primaryFire : m_use);
+		const bool valid = trigger.isActive && HasControllerPose(0) && HasControllerPose(1)
+			&& !gEnv->pConsole->IsOpened() && !g_pGame->GetIGameFramework()->IsGamePaused();
+		gVR->UpdateWeaponAccessories(valid, trigger.currentState);
+		return;
+	}
+	if (weaponMenu)
+		return;
 	UpdateBooleanAction(m_menuClick);
 	if (m_quickMenuActive)
 	{
@@ -965,7 +981,11 @@ void OpenXRInput::PauseWeaponInput()
 	for (int side = 0; side < 2; ++side)
 	{
 		ReleasePistolTrigger(side);
-		m_gripReleasedWhilePaused[side] |= !m_gripDown[side];
+		// The pointing hand can relax and re-grip the hidden SOCOM before leaving.
+		if (gVR->IsWeaponMenuActive() && gVR->GetWeaponMenuHand() == side && gVR->GetHeldPistol(side))
+			m_gripReleasedWhilePaused[side] = !m_gripDown[side];
+		else
+			m_gripReleasedWhilePaused[side] |= !m_gripDown[side];
 		m_grenadeTypePressedAt[side] = -1.f;
 	}
 }

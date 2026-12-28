@@ -2126,7 +2126,7 @@ bool CHUD::OnAction(const ActionId& action, int activationMode, float value)
 
 	if(action == rGameActions.xi_hud_mouseclick || (action == rGameActions.hud_mouseclick && m_pModalHUD == &m_animWeaponAccessories))
 	{
-		if (m_pModalHUD)
+		if (m_pModalHUD && !(gVR->IsWeaponMenuActive() && m_pModalHUD == &m_animWeaponAccessories))
 		{
 			float x,y =0.0f;
 			gEnv->pHardwareMouse->GetHardwareMouseClientPosition(&x,&y);
@@ -2968,49 +2968,6 @@ void CHUD::GetProjectionScale(CGameFlashAnimation *pGameFlashAnimation,float *pf
 
 //-----------------------------------------------------------------------------------------------------
 
-bool CHUD::WeaponHasAttachments()
-{
-	bool bWeaponHasAttachments = false;
-
-	CWeapon *pCurrentWeapon = GetCurrentWeapon();
-	if(pCurrentWeapon)
-	{
-		const CItem::THelperVector& helpers = pCurrentWeapon->GetAttachmentHelpers();
-		for(int iHelper=0; iHelper<helpers.size(); iHelper++)
-		{
-			CItem::SAttachmentHelper helper = helpers[iHelper];
-			if(helper.slot != CItem::eIGS_FirstPerson)
-				continue;
-
-			if(pCurrentWeapon->HasAttachmentAtHelper(helper.name))
-			{
-				std::vector<string> attachments;
-				pCurrentWeapon->GetAttachmentsAtHelper(helper.name, attachments);
-				int iCount = 0;
-				if(attachments.size() > 0)
-				{
-					if(	strcmp(helper.name,"magazine") &&
-							strcmp(helper.name,"attachment_front") &&
-							strcmp(helper.name,"energy_source_helper") &&
-							strcmp(helper.name,"shell_grenade"))
-					{
-						++iCount;
-					}
-					for(int iAttachment=0; iAttachment<attachments.size(); iAttachment++)
-					{
-						bWeaponHasAttachments = bWeaponHasAttachments || iCount>0;
-						++iCount;
-					}
-				}
-			}
-		}
-	}
-
-	return bWeaponHasAttachments;
-}
-
-//-----------------------------------------------------------------------------------------------------
-
 void CHUD::OnPostUpdate(float frameTime)
 {
 	FUNCTION_PROFILER(GetISystem(),PROFILE_GAME);
@@ -3342,7 +3299,7 @@ void CHUD::OnPostUpdate(float frameTime)
 	if(m_bShow && (m_cineState == eHCS_None || gEnv->bMultiplayer) && pPlayer && !m_bInMenu)
 	{
 		CWeapon *pCurrentWeapon = GetCurrentWeapon();
-		if(pCurrentWeapon && pCurrentWeapon->IsModifying())
+		if(pCurrentWeapon && pCurrentWeapon->IsModifying() && !gVR->IsWeaponMenuActive())
 		{
 			IGameTokenSystem *pGameTokenSystem = gEnv->pGame->GetIGameFramework()->GetIGameTokenSystem();
 
@@ -4114,6 +4071,19 @@ void CHUD::HandleEvent(const SGameObjectEvent &rGameObjectEvent)
 void CHUD::WeaponAccessoriesInterface(bool visible, bool force)
 {
 	m_acceptNextWeaponCommand = true;
+	if (gVR->IsWeaponMenuActive())
+	{
+		m_bIgnoreMiddleClick = !visible;
+		if (!visible)
+		{
+			gVR->EndWeaponAccessories();
+			if (force && m_pModalHUD == &m_animWeaponAccessories)
+				SwitchToModalHUD(NULL, false);
+			if (!force)
+				PlaySound(ESound_SuitMenuDisappear);
+		}
+		return;
+	}
 	if (visible)
 	{
 		m_bIgnoreMiddleClick = false;
@@ -5317,7 +5287,7 @@ bool CHUD::ShowWeaponAccessories(bool enable)
 			{
 				if(UpdateWeaponAccessoriesScreen())
 				{
-					SwitchToModalHUD(&m_animWeaponAccessories,true);
+					SwitchToModalHUD(&m_animWeaponAccessories, !gVR->IsWeaponMenuActive());
 					if (pPlayerInput)
 						pPlayerInput->DisableXI(true);
 

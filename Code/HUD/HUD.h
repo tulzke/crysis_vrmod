@@ -258,6 +258,12 @@ public:
 	void LoadWeaponAccessories(XmlNodeRef weaponAccessoriesXmlNode);
 	void LoadWeaponsAccessories();
 	void AdjustWeaponAccessory(const char *szWeapon,const char *szHelper,Vec3 *pvScreenSpace);
+	struct SWeaponAccessorySlot
+	{
+		struct Option { string id, label; };
+		string name, bone;
+		std::vector<Option> options;
+	};
 	bool UpdateWeaponAccessoriesScreen();
 	void UpdateBuyMenuPages();
 

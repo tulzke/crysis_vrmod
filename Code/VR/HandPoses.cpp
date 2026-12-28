@@ -107,6 +107,29 @@ namespace
     };
 }
 
+void ApplyPointingPose(int side, ISkeletonPose& skeleton)
+{
+    const JointData* open = side == 0 ? openHandLeft : openHandRight;
+    const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;
+    for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
+    {
+        const JointData& joint = (i / 4 == 1) ? open[i] : closed[i];
+        const int id = skeleton.GetJointIDByName(joint.name);
+        if (id >= 0)
+            skeleton.SetPostProcessQuat(id, joint.pose);
+    }
+}
+
+Vec3 GetPointingFingertip(int side)
+{
+    // Use the same wrist-relative chain as the rendered index finger, including its tip.
+    const JointData* open = side == 0 ? openHandLeft : openHandRight;
+    QuatT tip(IDENTITY);
+    for (int i = 4; i < 8; ++i)
+        tip = tip * open[i].pose;
+    return tip.t;
+}
+
 void GetClosedHandContacts(int side, Vec3& index, Vec3& pinky)
 {
     const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;

@@ -24,7 +24,8 @@ History:
 
 bool CItem::IsVRPresentationVisible()
 {
-	return IsSelected() && (gVR->IsPistolEquipped(GetEntityId()) || IsModifying());
+	return IsSelected() && !gVR->IsWeaponMenuHidden(GetEntityId())
+		&& (!gVR->UsesIndependentPistolGrip(*this) || gVR->IsPistolEquipped(GetEntityId()) || IsModifying());
 }
 
 void CItem::OnVREquipmentChanged()
@@ -55,11 +56,12 @@ void CItem::UpdateFPView(float frameTime)
 	if (gVR->UsesIndependentPistolGrip(*this))
 	{
 		const int side = gVR->GetPistolHand(GetEntityId());
-		if (side >= 0 && !IsModifying())
+		if (side >= 0 && (!IsModifying() || gVR->IsWeaponMenuModel(GetEntityId())))
 		{
 			const int hand = side == 0 ? eIH_Left : eIH_Right;
 			// The stock left model only has akimbo animations. A lone right pistol uses the single-pistol set.
-			const char* suffix = side == 0 || gVR->GetHeldPistol(1 - side) ? m_params.dual_wield_suffix.c_str() : "";
+			const bool paired = gVR->GetHeldPistol(1 - side) && !gVR->IsWeaponMenuModel(GetEntityId());
+			const char* suffix = side == 0 || paired ? m_params.dual_wield_suffix.c_str() : "";
 			if (m_stats.hand != hand)
 			{
 				SetActionSuffix(suffix);

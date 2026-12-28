@@ -65,7 +65,7 @@ should feel familiar to experienced VR players. Some notable controls you should
 - Release both grips to stow the weapon. Squeeze Grip away from a slot to make a fist for melee.
 - your nanosuit has 4 distinct modes: armor, speed, strength and cloak. You can access and enable these modes through the suit menu.
   To bring it up, press and hold your right stick/trackpad, then move your hand in the direction of the mode you want to select and let go.
-- You can modify your weapon's accessories. The accessories menu is available through the suit menu, to the lower left.
+- Choose the lower-left tile in the suit menu to adjust [weapon accessories](Game/Manual/04_Suit_Functions.md#weapon-accessories). Bring your free index finger to a mount. Pull that hand's trigger on the button to cycle options or on a list entry to select it.
 - You can drop weapons by opening the suit menu and pressing the left A button.
 
 There are ingame HUD hints that explain some of the general controls as they come up. The mod also features an extensive manual that you

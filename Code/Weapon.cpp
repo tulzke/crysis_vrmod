@@ -3933,6 +3933,14 @@ void CWeapon::PostProcessArms()
 	const char* slot = leftModel ? "hand_L_term" : "hand_R_term";
 	m_gripLocation = skeleton->GetAbsJointByID(skeleton->GetJointIDByName(slot));
 
+	if (IsDualWield() && gVR->IsWeaponMenuModel(GetEntityId()))
+	{
+		// While the paired model is hidden both arms must come from the visible pistol.
+		gVR->CalcWeaponArmIK(0, skeleton, this);
+		gVR->CalcWeaponArmIK(1, skeleton, this);
+		return;
+	}
+
 	if (pistolHand >= 0)
 	{
 		gVR->PostProcessManualReload(*this, *character);

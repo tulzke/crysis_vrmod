@@ -6,6 +6,7 @@
 
 #include "HUD.h"
 #include "Weapon.h"
+#include "VR/VRManager.h"
 
 //-----------------------------------------------------------------------------------------------------
 
@@ -62,91 +63,83 @@ void CHUD::AdjustWeaponAccessory(const char *szWeapon,const char *szHelper,Vec3 
 
 //-----------------------------------------------------------------------------------------------------
 
-bool CHUD::UpdateWeaponAccessoriesScreen()
+namespace
 {
-	bool bWeaponHasAttachments = false;
-
-	m_animWeaponAccessories.Invoke("clearAllSlotButtons");
-
-	CWeapon *pCurrentWeapon = GetCurrentWeapon();
-	if(pCurrentWeapon)
+	// Both presentations must offer the same choices, including the stock sights.
+	std::vector<CHUD::SWeaponAccessorySlot> GetAccessorySlots(CWeapon& weapon)
 	{
-		const CItem::THelperVector& helpers = pCurrentWeapon->GetAttachmentHelpers();
-		for(int iHelper=0; iHelper<helpers.size(); iHelper++)
+		std::vector<CHUD::SWeaponAccessorySlot> slots;
+		std::vector<string> attachments;
+		for (const auto& helper : weapon.GetAttachmentHelpers())
 		{
-			CItem::SAttachmentHelper helper = helpers[iHelper];
 			if (helper.slot != CItem::eIGS_FirstPerson)
 				continue;
 
-			if(pCurrentWeapon->HasAttachmentAtHelper(helper.name))
-			{
-				// marcok: make sure the vars are correctly mapped
-				SFlashVarValue args[3] = {helper.name.c_str(), "", ""};
-				m_animWeaponAccessories.Invoke("addSlotButton", args, 3);
-				//should really do not use dynamic strings here
-				string strControl("Root.slot_");	strControl += helper.name.c_str();
-				string strToken("hud.WS");	strToken += helper.name.c_str();	
-				string strTokenX = strToken + "X";
-				string strTokenY = strToken + "Y";
-				m_animWeaponAccessories.AddVariable(strControl.c_str(),"_x",strTokenX.c_str(),1.0f,0.0f);
-				m_animWeaponAccessories.AddVariable(strControl.c_str(),"_y",strTokenY.c_str(),1.0f,0.0f);
+			attachments.clear();
+			weapon.GetAttachmentsAtHelper(helper.name, attachments);
+			if (attachments.empty())
+				continue;
 
-				string curAttach;
-				{
-					const char* szCurAttach = pCurrentWeapon->CurrentAttachment(helper.name);
-					curAttach = (szCurAttach ? szCurAttach : "");
-				}
-				std::vector<string> attachments;
-				pCurrentWeapon->GetAttachmentsAtHelper(helper.name, attachments);
-				int iSelectedIndex = 0;
-				int iCount = 0;
-				if(attachments.size() > 0)
-				{
-					if(strcmp(helper.name,"magazine") && strcmp(helper.name,"attachment_front") && strcmp(helper.name,"energy_source_helper") && strcmp(helper.name,"shell_grenade"))
-					{
-						if(!strcmp(helper.name,"attachment_top"))
-						{
-							SFlashVarValue args[3] = {helper.name.c_str(), "@IronSight", "NoAttachment"};
-							m_animWeaponAccessories.Invoke("addSlotButton", args, 3);
-							++iCount;
-						}
-						else
-						{
-							SFlashVarValue args[3] = {helper.name.c_str(), "@NoAttachment", "NoAttachment"};
-							m_animWeaponAccessories.Invoke("addSlotButton", args, 3);
-							++iCount;
-						}
-					}
-					for(int iAttachment=0; iAttachment<attachments.size(); iAttachment++)
-					{
-						// Ignore this item: it's a very special one!
-						if(attachments[iAttachment] != "GrenadeShell")
-						{
-							string sName("@");
-							sName.append(attachments[iAttachment]);
-							SFlashVarValue args[3] = {helper.name.c_str(), sName.c_str(), attachments[iAttachment].c_str()};
-							m_animWeaponAccessories.Invoke("addSlotButton", args, 3);
-							if(curAttach == attachments[iAttachment])
-							{
-								iSelectedIndex = iCount;
-							}
-							bWeaponHasAttachments = bWeaponHasAttachments || iCount>0;
-							++iCount;
-						}
-					}
-				}
-				if(curAttach)
-				{
-					SFlashVarValue args[2] = {helper.name.c_str(), iSelectedIndex};
-					m_animWeaponAccessories.Invoke("selectSlotButton", args, 2);
-				}
-			}
-			else ; // no attachment found for this helper
+			CHUD::SWeaponAccessorySlot slot;
+			slot.name = helper.name.c_str();
+			slot.bone = helper.bone.c_str();
+			if (slot.name != "magazine" && slot.name != "attachment_front"
+				&& slot.name != "energy_source_helper" && slot.name != "shell_grenade")
+				slot.options.push_back({"NoAttachment", slot.name == "attachment_top" ? "@IronSight" : "@NoAttachment"});
+
+			for (const string& id : attachments)
+				if (id != "GrenadeShell")
+					slot.options.push_back({id, string("@") + id});
+			if (slot.options.size() > 1)
+				slots.push_back(std::move(slot));
 		}
-		m_animWeaponAccessories.GetFlashPlayer()->Advance(0.25f);
+		return slots;
 	}
+}
 
-	return bWeaponHasAttachments;
+bool CHUD::WeaponHasAttachments()
+{
+	CWeapon* weapon = GetCurrentWeapon();
+	return weapon && !GetAccessorySlots(*weapon).empty();
+}
+
+bool CHUD::UpdateWeaponAccessoriesScreen()
+{
+	CWeapon* weapon = GetCurrentWeapon();
+	if (!weapon)
+		return false;
+	const auto slots = GetAccessorySlots(*weapon);
+	if (slots.empty())
+		return false;
+	if (gVR->BeginWeaponAccessories(*weapon, slots))
+		return true;
+
+	m_animWeaponAccessories.Invoke("clearAllSlotButtons");
+	for (const auto& slot : slots)
+	{
+		const char* helper = slot.name.c_str();
+		SFlashVarValue args[3] = {helper, "", ""};
+		m_animWeaponAccessories.Invoke("addSlotButton", args, 3);
+		const string control = string("Root.slot_") + slot.name;
+		const string token = string("hud.WS") + slot.name;
+		m_animWeaponAccessories.AddVariable(control.c_str(), "_x", (token + "X").c_str(), 1.f, 0.f);
+		m_animWeaponAccessories.AddVariable(control.c_str(), "_y", (token + "Y").c_str(), 1.f, 0.f);
+
+		const char* current = weapon->CurrentAttachment(helper);
+		int selected = 0;
+		for (int i = 0; i < (int)slot.options.size(); ++i)
+		{
+			const auto& option = slot.options[i];
+			SFlashVarValue button[3] = {helper, option.label.c_str(), option.id.c_str()};
+			m_animWeaponAccessories.Invoke("addSlotButton", button, 3);
+			if (current && option.id == current)
+				selected = i;
+		}
+		SFlashVarValue selection[2] = {helper, selected};
+		m_animWeaponAccessories.Invoke("selectSlotButton", selection, 2);
+	}
+	m_animWeaponAccessories.GetFlashPlayer()->Advance(0.25f);
+	return true;
 }
 
 //-----------------------------------------------------------------------------------------------------
