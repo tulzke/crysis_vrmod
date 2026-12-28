@@ -1020,7 +1020,9 @@ void VRManager::UpdateViewDistance()
 		else if (!changed)
 			continue;
 
-		const float target = ratio.base * scale;
+		// CryEngine compares the float CVar with a truncated cache. A fractional
+		// value makes it re-register scene objects on every update.
+		const float target = roundf(ratio.base * scale);
 		if (target != current)
 			ratio.cvar->Set(target);
 		ratio.applied = ratio.cvar->GetFVal();
