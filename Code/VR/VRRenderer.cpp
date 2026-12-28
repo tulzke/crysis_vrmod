@@ -31,27 +31,36 @@ namespace
 		UINT width, height;
 		float range = 1.f;
 		bool inNearPass = false;
+		ComPtr<ID3D10DepthStencilView> boundAtStart;
 		ComPtr<ID3D10DepthStencilView> view;
 	};
 	thread_local WeaponDepth* activeWeaponDepth = nullptr;
 
 	void STDMETHODCALLTYPE TrackWeaponViewport(ID3D10Device* device, UINT count, const D3D10_VIEWPORT* views)
 	{
-		if (WeaponDepth* depth = activeWeaponDepth)
+		WeaponDepth* depth = activeWeaponDepth;
+		if (depth && !depth->view)
 		{
 			const bool nearest = count == 1 && views && views->Width == depth->width
 				&& views->Height == depth->height && views->MinDepth == 0.f
 				&& views->MaxDepth > 0.f && views->MaxDepth < 1.f;
-			// The engine can bind its target before or after changing the viewport.
-			if (nearest || (depth->inNearPass && !depth->view))
+			if (nearest && !depth->inNearPass)
 			{
+				depth->range = views->MaxDepth;
+				device->OMGetRenderTargets(0, nullptr, depth->boundAtStart.ReleaseAndGetAddressOf());
+			}
+			else if (!nearest && depth->inNearPass)
+			{
+				// Snapshot once per eye before post-processing can clear or reuse the
+				// target. The engine may unbind it before restoring the viewport.
 				ComPtr<ID3D10DepthStencilView> bound;
 				device->OMGetRenderTargets(0, nullptr, bound.GetAddressOf());
 				if (bound)
-					depth->view = bound;
+					depth->view = gVRRenderUtils->CaptureWeaponDepth(bound.Get(), depth->width, depth->height);
+				if (!depth->view && depth->boundAtStart && bound.Get() != depth->boundAtStart.Get())
+					depth->view = gVRRenderUtils->CaptureWeaponDepth(depth->boundAtStart.Get(), depth->width, depth->height);
+				depth->boundAtStart.Reset();
 			}
-			if (nearest)
-				depth->range = views->MaxDepth;
 			depth->inNearPass = nearest;
 		}
 		hooks::CallOriginal(TrackWeaponViewport)(device, count, views);

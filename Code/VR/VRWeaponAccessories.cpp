@@ -21,6 +21,14 @@ namespace
 	constexpr float rowPitch = 0.039f;
 	constexpr float touchDepth = 0.035f;
 
+	float RowDirection(const string& slot)
+	{
+		// Rifles and SOCOM use different helpers for their light/laser combo.
+		const bool down = slot == "magazine" || slot == "shell_grenade" || slot == "attachment_side"
+			|| slot == "attachment_bottom" || slot == "attachment_bottom_02" || slot == "attachment_bottom_LAM";
+		return down ? -1.f : 1.f;
+	}
+
 	Vec3 ControlOffset(const CHUD::SWeaponAccessorySlot& slot, int hand)
 	{
 		const string& name = slot.name;
@@ -57,32 +65,64 @@ namespace
 	// Some item IDs differ in case from the label (LAMRifleFlashLight).
 	using LabelTable = std::map<string, string, stl::less_stricmp<string>>;
 
-	void LoadGameLabels(const char* language, LabelTable& labels)
+	bool ReadGameMessages(const char* language, std::vector<char>& xml)
 	{
-		// Resolve against the base game, including installations outside the
-		// default directory. The archive is opened read-only, never mounted.
+		// Use the already mounted language pack. A second OpenArchive on an
+		// active pack can fail. The loose English VR tutorial file is not in a pak.
+		const char* messages = "Languages/game_text_messages.xml";
+		const unsigned flags = ICryPak::FLAGS_IGNORE_MOD_DIRS | ICryPak::FLAGS_COPY_DEST_ALWAYS;
+		char path[ICryPak::g_nMaxPath];
+		CCryFile mounted;
+		if (gEnv->pCryPak->AdjustFileName(messages, path, flags)
+			&& mounted.Open(path, "rb", ICryPak::FOPEN_HINT_QUIET) && mounted.IsInPak())
+		{
+			const size_t size = mounted.GetLength();
+			if (size && size < xml.max_size())
+			{
+				xml.resize(size + 1);
+				if (mounted.ReadRaw(xml.data(), size) == size)
+				{
+					CryLogAlways("[VR accessories] reading labels from %s", mounted.GetPakPath());
+					return true;
+				}
+			}
+		}
+
+		// Fall back to the original archive if the mod still shadows the path.
 		string filename;
 		filename.Format("Localized/%s.pak", language);
-		char path[ICryPak::g_nMaxPath];
-		if (!gEnv->pCryPak->AdjustFileName(filename.c_str(), path, ICryPak::FLAGS_IGNORE_MOD_DIRS | ICryPak::FLAGS_COPY_DEST_ALWAYS))
-			return;
+		if (!gEnv->pCryPak->AdjustFileName(filename.c_str(), path, flags))
+			return false;
 		_smart_ptr<ICryArchive> archive = gEnv->pCryPak->OpenArchive(path,
 			ICryArchive::FLAGS_READ_ONLY | ICryArchive::FLAGS_RELATIVE_PATHS_ONLY | ICryArchive::FLAGS_IGNORE_MODS);
 		if (!archive)
-			return;
-		auto file = archive->FindFile("Languages/game_text_messages.xml");
+			return false;
+		auto file = archive->FindFile(messages);
 		if (!file)
 			file = archive->FindFile("languages\\game_text_messages.xml");
 		if (!file)
+			return false;
+		xml.assign(size_t(archive->GetFileSize(file)) + 1, 0);
+		return archive->ReadFile(file, xml.data()) == 0;
+	}
+
+	void LoadGameLabels(const char* language, LabelTable& labels)
+	{
+		std::vector<char> xml;
+		if (!ReadGameMessages(language, xml))
+		{
+			CryLogAlways("[VR accessories] failed to read game_text_messages.xml from %s.pak", language);
 			return;
-		std::vector<char> xml(size_t(archive->GetFileSize(file)) + 1, 0);
-		if (archive->ReadFile(file, xml.data()) != 0)
-			return;
-		XmlNodeRef book = gEnv->pSystem->LoadXmlFromString(xml.data());
+		}
+		const bool bom = xml.size() >= 4 && memcmp(xml.data(), "\xef\xbb\xbf", 3) == 0;
+		XmlNodeRef book = gEnv->pSystem->LoadXmlFromString(xml.data() + (bom ? 3 : 0));
 		XmlNodeRef sheet = book ? book->findChild("Worksheet") : XmlNodeRef();
 		XmlNodeRef table = sheet ? sheet->findChild("Table") : XmlNodeRef();
 		if (!table)
+		{
+			CryLogAlways("[VR accessories] no Worksheet/Table in %s game_text_messages.xml", language);
 			return;
+		}
 		for (int i = 0; i < table->getChildCount(); ++i)
 		{
 			XmlNodeRef row = table->getChild(i);
@@ -95,9 +135,13 @@ namespace
 			for (int j = 0; j < row->getChildCount(); ++j)
 			{
 				XmlNodeRef cell = row->getChild(j);
+				if (!cell->isTag("Cell"))
+					continue;
 				++column;
 				if (cell->haveAttr("ss:Index"))
 					cell->getAttr("ss:Index", column);
+				else if (cell->haveAttr("Index"))
+					cell->getAttr("Index", column);
 				if (column != 2 && column != 19)
 					continue;
 				XmlNodeRef data = cell->findChild("Data");
@@ -184,6 +228,7 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 		AccessoryControl control;
 		control.name = slot.name;
 		control.bone = slot.bone;
+		control.rowDirection = RowDirection(slot.name);
 		control.offset = ControlOffset(slot, menu.pointer);
 		for (const auto& option : slot.options)
 			control.options.push_back({option.id, AccessoryLabel(option)});
@@ -259,7 +304,8 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 
 		const Vec3 delta = tip - center;
 		const int last = i == previous ? (int)control.options.size() : 0;
-		const int row = TouchRow(delta.Dot(menu.right), -delta.Dot(menu.up), delta.Dot(head.GetColumn1()), last);
+		const int row = TouchRow(delta.Dot(menu.right), control.rowDirection * delta.Dot(menu.up),
+			delta.Dot(head.GetColumn1()), last);
 		if (row < -1)
 			continue;
 		// The open list owns its touch area even where it passes over another slot.
@@ -377,6 +423,14 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	if (!model)
 		return;
 
+	// Only the snapshot belongs to this eye's first-person pass. The current
+	// scene buffer may contain unrelated depths after full-screen effects.
+	ComPtr<ID3D10RenderTargetView> target;
+	m_device->OMGetRenderTargets(1, target.GetAddressOf(), nullptr);
+	if (!target)
+		return;
+	const bool useDepth = depth && CompatibleTargets(target.Get(), depth);
+
 	// Use a stand-alone draw list. Do not start a second interactive ImGui frame
 	// or consume any input. The backend restores the viewport and depth state.
 	ImGui_ImplDX10_NewFrame();
@@ -384,8 +438,7 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	const float focal = 0.5f * height / tanf(camera.GetFov() * 0.5f);
 	const Matrix34 view = camera.GetMatrix().GetInvertedFast();
 	const Matrix34 world = model->GetEntity()->GetWorldTM();
-	const float nearPlane = depthRange < 1.f ? DRAW_NEAREST_MIN : camera.GetNearPlane();
-	const float farPlane = depthRange < 1.f ? DRAW_NEAREST_MAX : camera.GetFarPlane();
+	const float nearPlane = DRAW_NEAREST_MIN;
 	ImDrawList draw(ImGui::GetDrawListSharedData());
 	draw._ResetForNewFrame();
 	draw.PushTextureID(font->ContainerAtlas->TexID);
@@ -398,7 +451,9 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	{
 		// Each row faces the eye. A constant viewport depth puts the entire
 		// row, including its glyphs and highlights, on the same physical plane.
-		const float z = ProjectDepth(distance, nearPlane, farPlane, depthRange);
+		if (!useDepth)
+			return;
+		const float z = ProjectDepth(distance, nearPlane, DRAW_NEAREST_MAX, depthRange);
 		RowDepth state{m_device.Get(), {0, 0, width, height, z, z}};
 		draw.AddCallback(SetRowDepth, &state, sizeof(state));
 	};
@@ -420,9 +475,9 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 		{
 			const auto& open = menu.controls[menu.expanded];
 			const Vec3 offset = button - (anchorOf(open) + world.TransformVector(open.offset));
-			const float down = -offset.Dot(menu.up);
-			if (fabsf(offset.Dot(menu.right)) < halfWidth * 2 && down > -rowPitch
-				&& down < rowPitch * (open.options.size() + 1))
+			const float along = open.rowDirection * offset.Dot(menu.up);
+			if (fabsf(offset.Dot(menu.right)) < halfWidth * 2 && along > -rowPitch
+				&& along < rowPitch * (open.options.size() + 1))
 				continue;
 		}
 
@@ -448,7 +503,7 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 		const int last = expanded ? (int)control.options.size() : 0;
 		for (int row = 0; row <= last; ++row)
 		{
-			const Vec3 center = view.TransformPoint(button - menu.up * (row * rowPitch));
+			const Vec3 center = view.TransformPoint(button + menu.up * (control.rowDirection * row * rowPitch));
 			if (center.y <= nearPlane)
 				continue;
 			setDepth(center.y);
@@ -467,8 +522,9 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 			{
 				const float x = hi.x - 0.009f * pixels;
 				const float r = pixels * 0.004f;
-				draw.AddTriangleFilled(ImVec2(x - r, p.y - r * 0.5f), ImVec2(x + r, p.y - r * 0.5f),
-					ImVec2(x, p.y + r * 0.5f), accent);
+				const float dy = control.rowDirection * r * 0.5f;
+				draw.AddTriangleFilled(ImVec2(x - r, p.y + dy), ImVec2(x + r, p.y + dy),
+					ImVec2(x, p.y - dy), accent);
 			}
 			int index = row ? row - 1 : control.selected;
 			if (!row && control.options[index].id == "NoAttachment" && control.name != "attachment_top")
@@ -492,21 +548,15 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	data.AddDrawList(&draw);
 	data.Valid = true;
 
-	// Post-processing may have unbound the first-person depth view.
-	ComPtr<ID3D10RenderTargetView> target;
-	ComPtr<ID3D10DepthStencilView> original;
-	m_device->OMGetRenderTargets(1, target.GetAddressOf(), original.GetAddressOf());
-	if (!target)
-		return;
-	const bool rebind = depth && depth != original.Get() && CompatibleTargets(target.Get(), depth);
-	static bool loggedDepth = false;
-	if (!loggedDepth)
+	static unsigned loggedDepthModes = 0;
+	const unsigned depthMode = useDepth ? 1u : depth ? 2u : 4u;
+	if (!(loggedDepthModes & depthMode))
 	{
 		CryLogAlways("[VR accessories] %ux%u, depth range 0..%.4f, target %s", width, height, depthRange,
-			rebind ? "first-person" : original ? "current" : "unavailable");
-		loggedDepth = true;
+			useDepth ? "first-person snapshot" : depth ? "incompatible" : "unavailable");
+		loggedDepthModes |= depthMode;
 	}
-	if (rebind)
+	if (useDepth)
 	{
 		D3D10StateGuard guard(m_device.Get());
 		m_device->OMSetRenderTargets(1, target.GetAddressOf(), depth);

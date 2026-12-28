@@ -150,6 +150,8 @@ void VRRenderUtils::Shutdown()
 	m_scopeSampler.Reset();
 	m_disableDepth.Reset();
 	m_readOnlyDepth.Reset();
+	m_weaponDepthView.Reset();
+	m_weaponDepth.Reset();
 	m_srcAlphaBlend.Reset();
 	m_NoBlend.Reset();
 	m_rasterizerState.Reset();
@@ -157,6 +159,45 @@ void VRRenderUtils::Shutdown()
 	m_drawTexturePixelShader.Reset();
 	m_fullScreenTriVertexShader.Reset();
 	m_device.Reset();
+}
+
+ID3D10DepthStencilView* VRRenderUtils::CaptureWeaponDepth(ID3D10DepthStencilView* source, UINT width, UINT height)
+{
+	if (!source || !m_device)
+		return nullptr;
+	ComPtr<ID3D10Resource> resource;
+	source->GetResource(resource.GetAddressOf());
+	ComPtr<ID3D10Texture2D> texture;
+	if (FAILED(resource.As(&texture)))
+		return nullptr;
+	D3D10_TEXTURE2D_DESC src, dst = {};
+	texture->GetDesc(&src);
+	if (src.Width != width || src.Height != height || src.MipLevels != 1 || src.ArraySize != 1)
+		return nullptr;
+	D3D10_DEPTH_STENCIL_VIEW_DESC view, previous = {};
+	source->GetDesc(&view);
+	if (m_weaponDepthView)
+	{
+		m_weaponDepthView->GetDesc(&previous);
+		m_weaponDepth->GetDesc(&dst);
+	}
+	if (dst.Width != width || dst.Height != height || src.Format != dst.Format || view.Format != previous.Format
+		|| src.SampleDesc.Count != dst.SampleDesc.Count || src.SampleDesc.Quality != dst.SampleDesc.Quality)
+	{
+		m_weaponDepthView.Reset();
+		src.BindFlags = D3D10_BIND_DEPTH_STENCIL;
+		src.MiscFlags = 0;
+		CHECK_D3D10(m_device->CreateTexture2D(&src, nullptr, m_weaponDepth.ReleaseAndGetAddressOf()));
+		if (!m_weaponDepth)
+			return nullptr;
+		CHECK_D3D10(m_device->CreateDepthStencilView(m_weaponDepth.Get(), &view, m_weaponDepthView.GetAddressOf()));
+		if (!m_weaponDepthView)
+			return nullptr;
+	}
+	// Keep the values, not just a reference to the engine's reusable depth buffer.
+	// Both eyes can share the copy because each eye consumes it before the next pass.
+	m_device->CopyResource(m_weaponDepth.Get(), texture.Get());
+	return m_weaponDepthView.Get();
 }
 
 bool VRRenderUtils::CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size)

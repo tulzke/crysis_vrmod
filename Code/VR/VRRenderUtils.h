@@ -54,6 +54,7 @@ public:
     void CopyEyeToScreenMirror(ID3D10ShaderResourceView* eyeTexture, const RectF& bounds);
 	bool CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size);
 	void DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, const ScopeProjection& scope, const Vec4& bounds);
+	ID3D10DepthStencilView* CaptureWeaponDepth(ID3D10DepthStencilView* source, UINT width, UINT height);
 	ID3D10DepthStencilState* ReadOnlyDepth() const { return m_readOnlyDepth.Get(); }
 
 private:
@@ -71,6 +72,8 @@ private:
     ComPtr<ID3D10BlendState> m_NoBlend;
     ComPtr<ID3D10DepthStencilState> m_disableDepth;
 	ComPtr<ID3D10DepthStencilState> m_readOnlyDepth;
+	ComPtr<ID3D10Texture2D> m_weaponDepth;
+	ComPtr<ID3D10DepthStencilView> m_weaponDepthView;
 };
 
 extern VRRenderUtils* gVRRenderUtils;

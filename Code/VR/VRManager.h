@@ -233,6 +233,7 @@ private:
 		string name, bone;
 		std::vector<Option> options;
 		int selected = 0;
+		float rowDirection = 1.f;
 		Vec3 offset = Vec3(ZERO);
 	};
 	struct WeaponMenu
