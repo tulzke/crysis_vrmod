@@ -72,10 +72,7 @@ should feel familiar to experienced VR players. Some notable controls you should
 There are ingame HUD hints that explain some of the general controls as they come up. The mod also features an extensive manual that you
 can find in the main menu through the "VR Manual" button. Refer to it any time you need to look up how to do something. :)
 
-#### Current shortcomings / caveats
-
-- vehicle and stationary guns are aimed with the right thumbstick rather than controller/head orientation
-
+In the campaign, grab the handles of a stationary machine gun or a machine gun at a dedicated gunner seat to aim it in first-person VR. The turning stick rotates the mount horizontally. [Mounted gun controls](Game/Manual/03_Weapons.md#mounted-machine-guns)
 
 ## Notes on performance
 

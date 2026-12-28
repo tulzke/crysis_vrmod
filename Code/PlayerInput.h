@@ -68,13 +68,15 @@ public:
 
 	void OnSnapTurnLeft();
 	void OnSnapTurnRight();
+	static float SmoothTurnYaw(float stick, float frameTime);
 
 private:
 
 	EStance FigureOutStance();
 	void AdjustMoveButtonState( EMoveButtonMask buttonMask, int activationMode );
 	bool CheckMoveButtonStateChanged( EMoveButtonMask buttonMask, int activationMode );
-	float MapControllerValue(float value, float scale, float curve, bool inverse);
+	static float MapControllerValue(float value, float scale, float curve, bool inverse);
+	static float MapControllerYaw(float value);
 
 	void ApplyMovement(Vec3 delta);
 	const Vec3 &FilterMovement(const Vec3 &desired);

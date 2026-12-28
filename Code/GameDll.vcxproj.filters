@@ -695,6 +695,9 @@
     <ClCompile Include="VR\VRManager.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
+    <ClCompile Include="VR\VRMountedGun.cpp">
+      <Filter>VR Mod</Filter>
+    </ClCompile>
     <ClCompile Include="VR\VRGrenades.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
@@ -1945,6 +1948,9 @@
       <Filter>VR Mod</Filter>
     </ClInclude>
     <ClInclude Include="VR\VRManager.h">
+      <Filter>VR Mod</Filter>
+    </ClInclude>
+    <ClInclude Include="VR\VRMountedAim.h">
       <Filter>VR Mod</Filter>
     </ClInclude>
     <ClInclude Include="VR\OpenXRRuntime.h">

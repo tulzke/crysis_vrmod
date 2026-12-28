@@ -11,6 +11,7 @@
 #include "OpenXRRuntime.h"
 #include "Player.h"
 #include "RocketLauncher.h"
+#include "Single.h"
 #include "VRManager.h"
 #include "VRRenderUtils.h"
 #include "Weapon.h"
@@ -475,13 +476,16 @@ void VRRenderer::DrawCrosshair()
 		return;
 
 	CPlayer *pPlayer = static_cast<CPlayer *>(gEnv->pGame->GetIGameFramework()->GetClientActor());
-	if (!pPlayer)
+	if (!pPlayer || !g_pGameCVars->vr_weapon_crosshair)
 		return;
-	if (pPlayer->GetLinkedVehicle() || pPlayer->GetActorStats()->mountedWeaponID)
+	const EntityId mounted = gVR->MountedGunId();
+	if (!mounted && (pPlayer->GetLinkedVehicle() || pPlayer->GetActorStats()->mountedWeaponID))
 		return;
 
-	CWeapon* weapon = pPlayer->GetWeapon(pPlayer->GetCurrentItemId(true));
-	const bool independentPistols = weapon && gVR->UsesIndependentPistolGrip(*weapon);
+	CWeapon* weapon = pPlayer->GetWeapon(mounted ? mounted : pPlayer->GetCurrentItemId(true));
+	if (mounted && !weapon)
+		return;
+	const bool independentPistols = !mounted && weapon && gVR->UsesIndependentPistolGrip(*weapon);
 	if (weapon && !independentPistols)
 	{
 		// don't draw a crosshair if the weapon laser is active
@@ -489,42 +493,10 @@ void VRRenderer::DrawCrosshair()
 			return;
 	}
 
-	const CCamera& cam = m_originalViewCamera;
-	Vec3 crosshairPos = cam.GetPosition();
-	Vec3 dir = cam.GetViewdir();
-
-	SMovementState moveState;
-	pPlayer->GetMovementController()->GetMovementState(moveState);
-	crosshairPos = moveState.weaponPosition;
-	dir = moveState.fireDirection;
-
-	dir.Normalize();
-	float maxDistance = 10.f;
-
-	std::vector<IPhysicalEntity*> skipEntities;
-	skipEntities.push_back(pPlayer->GetEntity()->GetPhysics());
-	if (pPlayer->GetLinkedVehicle())
-	{
-		if (!g_pGameCVars->vr_vehicle_crosshair)
-			return;
-
-		skipEntities.push_back(pPlayer->GetLinkedVehicle()->GetEntity()->GetPhysics());
-		IPhysicalEntity* vecSkipEnts[8];
-		int numSkips = pPlayer->GetLinkedVehicle()->GetSkipEntities(vecSkipEnts, 8);
-		for (int i = 0; i < numSkips; ++i)
-			skipEntities.push_back(vecSkipEnts[i]);
-		maxDistance = 16.f;
-	}
-	else if (pPlayer->GetActorStats()->mountedWeaponID)
-	{
-		if (!g_pGameCVars->vr_vehicle_crosshair)
-			return;
-	}
-	else
-	{
-		if (!g_pGameCVars->vr_weapon_crosshair)
-			return;
-	}
+	const float maxDistance = pPlayer->GetLinkedVehicle() ? 16.f : 10.f;
+	// A ray starting at the muzzle must skip the same gun and chassis as the shot.
+	IPhysicalEntity* skipEntities[10] = { pPlayer->GetEntity()->GetPhysics() };
+	const int numSkips = mounted ? CSingle::GetSkipEntities(weapon, skipEntities, 10) : 1;
 
 	const int objects = ent_all;
 	const int flags = (geom_colltype_ray << rwi_colltype_bit) | rwi_colltype_any | (10 & rwi_pierceability_mask) | (geom_colltype14 << rwi_colltype_bit);
@@ -539,14 +511,20 @@ void VRRenderer::DrawCrosshair()
 		const Vec3 ray = direction * maxDistance;
 		ray_hit hit;
 		const bool hitSomething = gEnv->pPhysicalWorld->RayWorldIntersection(origin, ray, objects, flags,
-			&hit, 1, skipEntities.data(), skipEntities.size()) != 0;
+			&hit, 1, skipEntities, numSkips) != 0;
 		IRenderAuxGeom* render = gEnv->pRenderer->GetIRenderAuxGeom();
 		render->SetRenderFlags(geomMode);
 		render->DrawSphere(hitSomething ? hit.pt : origin + ray, 0.03f, ColorB(240, 240, 240));
 		render->Flush();
 	};
 
-	if (independentPistols)
+	if (mounted)
+	{
+		Vec3 origin, direction;
+		weapon->GetMuzzleOriginAndDirection(origin, direction);
+		drawCrosshair(origin, direction);
+	}
+	else if (independentPistols)
 	{
 		for (int side = 0; side < 2; ++side)
 			if (CWeapon* pistol = gVR->GetHeldPistol(side))
@@ -558,7 +536,12 @@ void VRRenderer::DrawCrosshair()
 				}
 	}
 	else
-		drawCrosshair(crosshairPos, dir);
+	{
+		SMovementState moveState;
+		pPlayer->GetMovementController()->GetMovementState(moveState);
+		moveState.fireDirection.Normalize();
+		drawCrosshair(moveState.weaponPosition, moveState.fireDirection);
+	}
 }
 
 void VRRenderer::UpdateShaderParamsForReflexSight()

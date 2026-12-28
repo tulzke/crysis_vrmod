@@ -8,6 +8,7 @@
 #include "Melee.h"
 #include "OpenXRRuntime.h"
 #include "Player.h"
+#include "PlayerInput.h"
 #include "VRHaptics.h"
 #include "VRManager.h"
 #include "VRRenderer.h"
@@ -219,23 +220,30 @@ void OpenXRInput::Update()
 	}
 	if (g_pGame->GetMenu()->IsMenuActive())
 	{
-		PauseWeaponInput();
+		PauseWeaponInput(true);
 		UpdateMenuActions();
 		return;
 	}
 	if (g_pGame->GetHUD() && g_pGame->GetHUD()->GetModalHUD())
 	{
-		PauseWeaponInput();
+		PauseWeaponInput(true);
 		UpdateHUDActions();
 		return;
 	}
 	if (g_pGame->GetIGameFramework()->IsGamePaused())
 	{
-		PauseWeaponInput();
+		PauseWeaponInput(true);
 		return;
 	}
 
 	CPlayer *pPlayer = static_cast<CPlayer *>(gEnv->pGame->GetIGameFramework()->GetClientActor());
+	if (CWeapon* gun = gVR->GetMountedGun(pPlayer))
+	{
+		UpdateMountedActions(*pPlayer, *gun);
+		return;
+	}
+	if (gVR->MountedGunId())
+		PauseWeaponInput();
 	if (pPlayer && pPlayer->GetLinkedVehicle())
 	{
 		if (m_weaponInputActive)
@@ -747,6 +755,86 @@ void OpenXRInput::UpdateIngameActions()
 		UpdateBooleanAction(m_menuClick);
 }
 
+int OpenXRInput::PollSnapTurn(float yaw)
+{
+	const int previous = m_snapTurnState;
+	if (yaw <= -0.75f)
+		m_snapTurnState = -1;
+	else if (yaw >= 0.75f)
+		m_snapTurnState = 1;
+	else if (fabsf(yaw) <= 0.25f)
+		m_snapTurnState = 0;
+	return previous != m_snapTurnState ? m_snapTurnState : 0;
+}
+
+void OpenXRInput::UpdateMountedActions(CPlayer& player, CWeapon& gun)
+{
+	IPlayerInput* input = player.GetPlayerInput();
+	if (!input)
+	{
+		PauseWeaponInput();
+		return;
+	}
+	const bool vehicle = player.GetLinkedVehicle() != nullptr;
+	const bool entering = gVR->MountedGunId() != gun.GetEntityId();
+	if (entering)
+	{
+		PauseWeaponInput();
+		gVR->ResetGrenadeGrip();
+		gVR->ResetWeaponGrip();
+		// Clear persistent axes from the previous seat or on-foot movement.
+		input->OnAction(vehicle ? g_pGameActions->xi_v_rotateyaw : g_pGameActions->xi_rotateyaw, eAAM_Always, 0.f);
+		input->OnAction(vehicle ? g_pGameActions->xi_v_rotatepitch : g_pGameActions->xi_rotatepitch, eAAM_Always, 0.f);
+		if (!vehicle)
+		{
+			input->OnAction(g_pGameActions->xi_movex, eAAM_Always, 0.f);
+			input->OnAction(g_pGameActions->xi_movey, eAAM_Always, 0.f);
+		}
+	}
+
+	XrActionStateGetInfo info{ XR_TYPE_ACTION_STATE_GET_INFO };
+	info.action = m_rotateYaw;
+	XrActionStateFloat stick{ XR_TYPE_ACTION_STATE_FLOAT };
+	xrGetActionStateFloat(m_session, &info, &stick);
+	const float yaw = stick.isActive ? stick.currentState : 0.f;
+	float turn = 0.f;
+	if (g_pGameCVars->vr_turn_mode)
+	{
+		const int step = PollSnapTurn(yaw);
+		if (!entering)
+			turn = -step * DEG2RAD(15.f * g_pGameCVars->vr_turn_mode);
+	}
+	else if (fabsf(yaw) >= g_pGameCVars->vr_controller_stick_zone_cutoff)
+	{
+		const float dt = min(0.1f, gEnv->pTimer->GetFrameTime());
+		turn = vehicle ? -yaw * DEG2RAD(g_pGameCVars->vr_controller_yaw_speed) * dt
+			: CPlayerInput::SmoothTurnYaw(yaw, dt);
+	}
+
+	const auto support = ReadBooleanAction(m_offHandTrigger);
+	gVR->UpdateMountedGun(player, gun, m_gripDown, m_gripPressed, support.isActive && support.currentState, turn);
+	// Release the old seat's fire action before switching its weapon owner.
+	const bool leaving = vehicle && (ReadBooleanAction(m_vecExit).currentState || ReadBooleanAction(m_vecSwitchSeatView).currentState);
+	if (!vehicle)
+	{
+		// B/Y on the firing hand is only used for grenades in multiplayer.
+		const auto exit = ReadBooleanAction(m_grenades);
+		if (exit.isActive && exit.changedSinceLastSync && exit.currentState)
+		{
+			PauseWeaponInput();
+			gun.StopUse(player.GetEntityId());
+			return;
+		}
+	}
+	UpdatePrimaryFire(!leaving && gVR->HasMountedGrip(gVR->GetHandSide(WEAPON_HAND)));
+	UpdateBooleanAction(m_menu);
+	if (vehicle)
+	{
+		UpdateBooleanAction(m_vecExit);
+		UpdateBooleanAction(m_vecSwitchSeatView);
+	}
+}
+
 void OpenXRInput::UpdateVehicleActions()
 {
 	UpdatePlayerMovement();
@@ -892,22 +980,11 @@ void OpenXRInput::UpdatePlayerMovement()
 	}
 	else
 	{
-		int snapTurnState = m_snapTurnState;
-		if (yaw <= -0.75f)
-			snapTurnState = -1;
-		else if (yaw >= 0.75f)
-			snapTurnState = 1;
-		else if (fabsf(yaw) <= 0.25f)
-			snapTurnState = 0;
-
-		if (snapTurnState != m_snapTurnState)
-		{
-			if (snapTurnState < 0)
-				input->OnSnapTurnLeft();
-			else if (snapTurnState > 0)
-				input->OnSnapTurnRight();
-			m_snapTurnState = snapTurnState;
-		}
+		const int step = PollSnapTurn(yaw);
+		if (step < 0)
+			input->OnSnapTurnLeft();
+		else if (step > 0)
+			input->OnSnapTurnRight();
 	}
 
 	if (jumpCrouch < g_pGameCVars->vr_controller_stick_action_threshold)
@@ -980,9 +1057,10 @@ void OpenXRInput::UpdateGripAmount()
 	}
 }
 
-void OpenXRInput::PauseWeaponInput()
+void OpenXRInput::PauseWeaponInput(bool keepMountedView)
 {
 	ReleasePrimaryFire();
+	gVR->ResetMountedGun(keepMountedView);
 	gVR->ResetWeaponStabilization();
 	gVR->CancelManualReload();
 	gVR->PauseGrenadeInput();

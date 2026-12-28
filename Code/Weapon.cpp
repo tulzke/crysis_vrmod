@@ -3913,6 +3913,14 @@ void CWeapon::PostProcessArms()
 	if (!skeleton)
 		return;
 
+	if (gVR->MountedGunId() == GetEntityId())
+	{
+		// Both arms share one rig, including when the left hand fires.
+		for (int side = 0; side < 2; ++side)
+			gVR->CalcWeaponArmIK(side, skeleton, this);
+		return;
+	}
+
 	const int pistolHand = gVR->UsesIndependentPistolGrip(*this) ? gVR->GetPistolHand(GetEntityId()) : -1;
 	const bool leftModel = pistolHand >= 0 ? m_stats.hand == eIH_Left : IsDualWieldSlave();
 	const char* supportSlot = pistolHand >= 0 && leftModel ? "hand_R_term" : "hand_L_term";
@@ -4027,13 +4035,18 @@ QuatT CWeapon::CalcHandFromControllerInWeapon(int side, const Matrix34& controll
 void CWeapon::GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction)
 {
 	origin = GetSlotHelperPos(CItem::eIGS_FirstPerson, "weapon_term", true);
-	direction = GetEntity()->GetWorldTM().GetColumn1();
+	// A VR gunner can swivel the barrel independently of the vehicle entity.
+	if (gVR->MountedGunId() == GetEntityId())
+		direction = GetEntity()->GetSlotWorldTM(eIGS_FirstPerson).GetColumn1().GetNormalized();
+	else
+		direction = GetEntity()->GetWorldTM().GetColumn1();
 }
 
 void CWeapon::GetFiringOriginAndDirection(Vec3& origin, Vec3& direction)
 {
 	GetMuzzleOriginAndDirection(origin, direction);
-	origin += 0.5f * direction; // avoid collisions with the weapon itself
+	if (gVR->MountedGunId() != GetEntityId())
+		origin += 0.5f * direction; // avoid collisions with the weapon itself
 }
 
 

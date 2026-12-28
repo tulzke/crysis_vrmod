@@ -32,6 +32,7 @@
 #include "Binocular.h"
 #include "OffHand.h"
 #include "WeaponAttachmentManager.h"
+#include "VR/VRManager.h"
 
 
 #pragma warning(disable: 4355)	// ´this´ used in base member initializer list
@@ -1149,26 +1150,23 @@ void CItem::Select(bool select)
 			}
 		}
 
-		const char* select_animation;
-	
-		//Only the LAW has 2 different select animations
-		if(m_params.has_first_select && m_stats.first_selection)
-			select_animation = g_pItemStrings->first_select;
-		else
-			select_animation = g_pItemStrings->select;
-
-
-		if (speedOverride > 0.0f)
-			PlayAction(select_animation, 0, false, eIPAF_Default|eIPAF_NoBlend, speedOverride);
-		else
-			PlayAction(select_animation, 0, false, eIPAF_Default|eIPAF_NoBlend);
-
-		//ForceSkinning(true);
 		uint selectBusyTimer = 0;
-		if (m_params.select_override == 0.0f)
-			selectBusyTimer = MAX(250, GetCurrentAnimationTime(eIGS_FirstPerson)) - 250;
+		if (m_stats.mounted && owner && owner->IsClient() && gVR->GetMountedGun(gVR->GetLocalPlayer(), GetEntityId()))
+		{
+			// Start at the handles. The select action also plays the charging sound.
+			PlayAction(g_pItemStrings->idle, 0, true, (eIPAF_Default | eIPAF_NoBlend) & ~eIPAF_Owner);
+		}
 		else
-			selectBusyTimer = (uint)m_params.select_override*1000;
+		{
+			const char* select_animation = m_params.has_first_select && m_stats.first_selection
+				? g_pItemStrings->first_select : g_pItemStrings->select;
+			PlayAction(select_animation, 0, false, eIPAF_Default | eIPAF_NoBlend, speedOverride);
+
+			if (m_params.select_override == 0.0f)
+				selectBusyTimer = MAX(250, GetCurrentAnimationTime(eIGS_FirstPerson)) - 250;
+			else
+				selectBusyTimer = (uint)m_params.select_override*1000;
+		}
 		SetBusy(true);
 		GetScheduler()->TimerAction(selectBusyTimer, CSchedulerAction<SelectAction>::Create(), false);
 

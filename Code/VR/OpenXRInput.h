@@ -5,6 +5,7 @@
 #include "IActionMapManager.h"
 
 class CWeapon;
+class CPlayer;
 
 class OpenXRInput
 {
@@ -128,11 +129,13 @@ private:
 	void UpdateMeleeAttacks();
 	void UpdateIngameActions();
 	void UpdateVehicleActions();
+	void UpdateMountedActions(CPlayer& player, CWeapon& gun);
+	int PollSnapTurn(float yaw);
 	void UpdateMenuActions();
 	void UpdateHUDActions();
 	void UpdatePlayerMovement();
 	void UpdateGripAmount();
-	void PauseWeaponInput();
+	void PauseWeaponInput(bool keepMountedView = false);
 	void UpdatePrimaryFire(bool enabled);
 	void UpdatePistolInput(int side, CWeapon* pistol, BooleanAction& reload);
 	void ReleasePistolTrigger(int side);

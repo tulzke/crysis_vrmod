@@ -14,7 +14,11 @@ Use the left thumbstick to drive the vehicle. Forward/back controls your engine,
 Press the right B/Y button to cycle through the available seats on the vehicle. Hold that button to switch between first person and third person camera.
 
 ## Firing guns
-Use the right stick to aim, then press right trigger to fire your primary weapon. If the vehicle has a secondary weapon, it can be fired with the left trigger.
+In first-person VR, the campaign's dedicated machine gunner seats use the mounted gun controls described in Weapon handling. Grab the handle on your firing side with Grip and pull that controller's trigger to fire. Grab the other handle for better accuracy.
+
+On a jeep, use the turning stick to rotate the turret. Move the handles to swivel the gun on its mount while the turret stays in place. With snap turning, your view turns immediately. Give the turret time to catch up before firing. The usual vehicle buttons still switch seats, change view and exit.
+
+When driving, using other vehicle weapons, or playing in third person or cinema view, aim with the right stick. Press the right trigger for primary fire and the left trigger for secondary fire if available.
 
 ## VTOL controls
 The left stick controls strafe movement in forward, backward, left and right direction, while the right stick controls pitch and yaw. Additionally, the right A button can be used to ascend vertically. Left Grip can be used for a speed boost.

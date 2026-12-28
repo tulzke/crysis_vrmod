@@ -715,7 +715,7 @@ void VRManager::StabilizedGrip::Release(const QuatT& grip, float dt)
 	valid = t < 1.f;
 }
 
-int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
+int VRManager::StabilizeGrip(const QuatT& grip, int support, bool pressed)
 {
 	struct AimPreset { float smoothingMs, sensitivity, holdDegrees; };
 	static constexpr AimPreset presets[] = {
@@ -724,10 +724,25 @@ int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 		{ 300.f, 0.25f, 0.12f }, // Strong
 	};
 	const auto& preset = presets[clamp_tpl(g_pGameCVars->vr_weapon_stabilization, 0, int(std::size(presets)) - 1)];
+	const float dt = gEnv->pTimer->GetRealFrameTime();
+	if (preset.smoothingMs <= 0.f)
+		ResetWeaponStabilization();
+	else if (pressed)
+	{
+		m_stabilizedGrip.Track(grip, dt, preset.smoothingMs, preset.sensitivity, preset.holdDegrees);
+		return support;
+	}
+	else if (m_stabilizedGrip.valid)
+		m_stabilizedGrip.Release(grip, dt);
+	return -1;
+}
+
+int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
+{
 	int support = -1;
 	if (m_offHandWeapon && !m_mainHandReleased)
 		support = m_grippedWeapon == m_offHandWeapon ? GetHandSide(OFF_HAND) : GetPistolSupportHand();
-	if (support < 0 || preset.smoothingMs <= 0.f || (!triggerDown[support] && !m_stabilizedGrip.valid))
+	if (support < 0 || (!triggerDown[support] && !m_stabilizedGrip.valid))
 	{
 		ResetWeaponStabilization();
 		return -1;
@@ -744,15 +759,7 @@ int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 
 	// Sample once per input update, even if both first-person slots render the same SOCOM.
 	const QuatT grip(GetTwoHandGripInStage(*weapon, 1 - support));
-	const float dt = gEnv->pTimer->GetRealFrameTime();
-	if (!triggerDown[support])
-	{
-		m_stabilizedGrip.Release(grip, dt);
-		return -1;
-	}
-
-	m_stabilizedGrip.Track(grip, dt, preset.smoothingMs, preset.sensitivity, preset.holdDegrees);
-	return support;
+	return StabilizeGrip(grip, support, triggerDown[support]);
 }
 
 Matrix34 VRManager::GetWorldControllerWeaponTransform(int side)
@@ -872,6 +879,13 @@ Matrix34 VRManager::GetBaseVRTransform(bool smooth) const
 	bool isNonPlayerView = pPlayer && system && system->GetActiveView() && system->GetActiveView()->GetLinkedId() != pPlayer->GetEntityId();
 	bool inVehicle = pPlayer && pPlayer->GetLinkedVehicle();
 	bool mountedWeapon = pPlayer && pPlayer->GetActorStats()->mountedWeaponID;
+
+	if (m_mountedGun.weapon && (inVehicle || mountedWeapon) && !isCutscene && !pPlayer->IsThirdPerson())
+	{
+		Matrix34 base = m_mountedGun.view;
+		base.AddTranslation(Vec3(0, 0, -m_hmdReferenceHeight));
+		return base;
+	}
 
 	if (isCutscene || isNonPlayerView || inVehicle || !pPlayer || mountedWeapon)
 	{
@@ -1194,7 +1208,7 @@ void VRManager::Update()
 	else if (gVRRenderer->ShouldRenderVR() && !showHudFixed)
 	{
 		gXR->SetHudVisibility(g_pGameCVars->vr_hide_hud == 0);
-		if (player && (player->GetLinkedVehicle() || player->GetActorStats()->mountedWeaponID))
+		if (!MountedGunId() && player && (player->GetLinkedVehicle() || player->GetActorStats()->mountedWeaponID))
 			SetVehicleHud();
 		else
 			SetHudAttachedToHead();
@@ -1433,7 +1447,13 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	int16 elbowJointId = skeleton->GetJointIDByName(side == 1 ? "forearm_R" : "forearm_L");
 	int16 handJointId = skeleton->GetJointIDByName(side == 1 ? "hand_R" : "hand_L");
 
-	QuatT shoulderJoint = skeleton->GetAbsJointByID(shoulderJointId);
+	const bool mounted = MountedGunId() == weapon->GetEntityId();
+	if (mounted && (shoulderJointId < 0 || elbowJointId < 0 || handJointId < 0))
+		return;
+	const Matrix34 weaponTM = mounted ? weapon->GetEntity()->GetSlotWorldTM(CItem::eIGS_FirstPerson)
+		: weapon->GetEntity()->GetWorldTM();
+	QuatT shoulderJoint = mounted ? skeleton->GetDefaultAbsJointByID(shoulderJointId)
+		: skeleton->GetAbsJointByID(shoulderJointId);
 	QuatT elbowJoint = skeleton->GetDefaultRelJointByID(elbowJointId);
 	QuatT handJoint = skeleton->GetDefaultRelJointByID(handJointId);
 	QuatT target = skeleton->GetAbsJointByID(handJointId);
@@ -1450,9 +1470,18 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		offHandFollowsGun = m_offHandWeapon == weapon->GetEntityId();
 	}
 	const bool pointing = IsWeaponMenuModel(weapon->GetEntityId()) && side == m_weaponMenu.pointer;
-	const bool handDetached = pointing || IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
+	const bool handDetached = mounted ? !HasMountedGrip(side)
+		: pointing || IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
 	QuatT reloadWrist;
-	if (GetManualReloadWrist(*weapon, side, reloadWrist))
+	if (mounted)
+	{
+		// Only the held wrist and fingers come from the gun animation.
+		if (handDetached)
+			target = weapon->CalcHandFromControllerInWeapon(side, weaponTM.GetInvertedFast() * GetWorldControllerWeaponTransform(side));
+		// Seed the elbow bend in the seat frame, independent of gun elevation.
+		shoulderJoint.q = Quat(weaponTM).GetInverted() * Quat(m_mountedGun.view) * shoulderJoint.q;
+	}
+	else if (GetManualReloadWrist(*weapon, side, reloadWrist))
 	{
 		shoulderJoint.q = reloadWrist.q * target.q.GetInverted() * shoulderJoint.q;
 		target = reloadWrist;
@@ -1501,8 +1530,8 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	// better to just move back the whole arm then
 	float minDistance = 0.8f * cry_sqrtf_fast(elbowJoint.t.GetLengthSquared() + handJoint.t.GetLengthSquared());
 
-	Vec3 shoulderWorldPos = gVR->EstimateShoulderPosition(side, weapon->GetEntity()->GetWorldTM().TransformPoint(target.t), minDistance, maxDistance);
-	Matrix34 invEntityTrans = weapon->GetEntity()->GetWorldTM().GetInvertedFast();
+	Vec3 shoulderWorldPos = gVR->EstimateShoulderPosition(side, weaponTM.TransformPoint(target.t), minDistance, maxDistance);
+	Matrix34 invEntityTrans = weaponTM.GetInvertedFast();
 	Vec3 shoulderInWeaponPos = invEntityTrans.TransformPoint(shoulderWorldPos);
 	shoulderJoint.t = shoulderInWeaponPos;
 
@@ -1518,6 +1547,13 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	skeleton->SetPostProcessQuat(shoulderJointId, shoulderJoint);
 	skeleton->SetPostProcessQuat(elbowJointId, elbowJoint);
 	skeleton->SetPostProcessQuat(handJointId, handJoint);
+
+	if (mounted)
+	{
+		if (handDetached)
+			ApplyHandPose(side, skeleton, gXR->GetInput()->GetGripAmount(side));
+		return;
+	}
 
 	if (pointing)
 	{

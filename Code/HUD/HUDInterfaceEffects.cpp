@@ -1129,7 +1129,7 @@ void CHUD::UpdateCrosshairVisibility()
 	bool showCrosshair = false;
 	if (CPlayer* player = gVR->GetLocalPlayer())
 	{
-		if (player->GetLinkedVehicle() || player->GetActorStats()->mountedWeaponID)
+		if (!gVR->MountedGunId() && (player->GetLinkedVehicle() || player->GetActorStats()->mountedWeaponID))
 			showCrosshair = true;
 	}
 	m_pHUDCrosshair->SetOpacity(m_pHUDCrosshair->GetUsability() || showCrosshair ? 1.0f : 0.0f);

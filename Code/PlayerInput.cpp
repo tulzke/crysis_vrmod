@@ -617,13 +617,47 @@ bool CPlayerInput::CanMove() const
 	return canMove;
 }
 
+namespace
+{
+	float ControllerSensitivity()
+	{
+		return 0.00333f * MAX(0.01f, g_pGameCVars->vr_controller_yaw_speed) * (gf_PI / 180.f);
+	}
+
+	Ang3 ControllerRotation(const Ang3& input, float frameTime, float sensitivity)
+	{
+		Ang3 delta = input * frameTime * sensitivity * 50.f;
+		const int correction = g_pGameCVars->hud_aspectCorrection;
+		if (correction > 0)
+		{
+			int x, y, width, height;
+			GetISystem()->GetIRenderer()->GetViewport(&x, &y, &width, &height);
+			const float mean = (float(width) + height) * 0.5f;
+			if (mean > 0.f)
+			{
+				delta.x *= (correction == 2 ? width : height) / mean;
+				delta.z *= (correction == 2 ? height : width) / mean;
+			}
+		}
+		if (g_pGameCVars->cl_invertController)
+			delta.x *= -1.f;
+		return delta;
+	}
+}
+
+float CPlayerInput::SmoothTurnYaw(float stick, float frameTime)
+{
+	// Use the on-foot stick curve and viewport correction without a carried item's mass.
+	return ControllerRotation(Ang3(0, 0, MapControllerYaw(stick)), frameTime, ControllerSensitivity()).z;
+}
+
 void CPlayerInput::PreUpdate()
 {
 	CMovementRequest request;
 	
 	// get rotation into a manageable form
 	float mouseSensitivity;
-	float controllerSensitivity = 0.00333f*MAX(0.01f, g_pGameCVars->vr_controller_yaw_speed);
+	float controllerSensitivity = ControllerSensitivity();
 	if (m_pPlayer->InZeroG())
 	{
 		mouseSensitivity = 0.00333f*MAX(0.01f, g_pGameCVars->cl_sensitivityZeroG);
@@ -638,8 +672,6 @@ void CPlayerInput::PreUpdate()
 	mouseSensitivity *= m_pPlayer->m_params.viewSensitivity;
 	mouseSensitivity *= m_pPlayer->GetMassFactor();
 
-	controllerSensitivity *= gf_PI / 180.0f;//doesnt make much sense, but after all helps to keep reasonable values for the sensitivity cvars
-	//these 2 could be moved to CPlayerRotation
 	controllerSensitivity *= m_pPlayer->m_params.viewSensitivity;
 	controllerSensitivity *= m_pPlayer->GetMassFactor();
 	
@@ -709,27 +741,7 @@ void CPlayerInput::PreUpdate()
 	// apply rotation from xinput controller
 	if(!m_bDisabledXIRot)
 	{
-		// Controller framerate compensation needs frame time! 
-		// The constant is to counter for small frame time values.
-		// adjust some too small values, should be handled differently later on
-		Ang3 xiDeltaRot=m_xi_deltaRotation*gEnv->pTimer->GetFrameTime() * controllerSensitivity * 50.0f;
-
-		// Applying aspect modifiers
-		if (g_pGameCVars->hud_aspectCorrection > 0)
-		{
-			int vx, vy, vw, vh;
-			GetISystem()->GetIRenderer()->GetViewport(&vx, &vy, &vw, &vh);
-			float med=((float)vw+vh)/2.0f;
-			float crW=((float)vw)/med;
-			float crH=((float)vh)/med;
-			xiDeltaRot.x*=g_pGameCVars->hud_aspectCorrection == 2 ? crW : crH;
-			xiDeltaRot.z*=g_pGameCVars->hud_aspectCorrection == 2 ? crH : crW;
-		}
-
-		if(g_pGameCVars->cl_invertController)
-			xiDeltaRot.x*=-1;
-
-		deltaRotation+=xiDeltaRot;
+		deltaRotation += ControllerRotation(m_xi_deltaRotation, gEnv->pTimer->GetFrameTime(), controllerSensitivity);
 		deltaRotation.z += m_snapTurn;
 
 		IVehicle *pVehicle = m_pPlayer->GetLinkedVehicle();
@@ -760,6 +772,9 @@ void CPlayerInput::PreUpdate()
 	}
 
 	bool animControlled(m_pPlayer->m_stats.animationControlled);
+
+	if (m_pStats->mountedWeaponID && m_pStats->mountedWeaponID == gVR->MountedGunId())
+		deltaRotation = gVR->MountedGunRotation(*m_pPlayer);
 
 	// If there was a recent serialization, ignore the delta rotation, since it's accumulated over several frames.
 	if ((m_lastSerializeFrameID + 2) > gEnv->pRenderer->GetFrameID())
@@ -1590,11 +1605,15 @@ bool CPlayerInput::OnActionGodMode(EntityId entityId, const ActionId& actionId, 
 
 
 
+float CPlayerInput::MapControllerYaw(float value)
+{
+	const float yaw = MapControllerValue(value, g_pGameCVars->hud_ctrl_Coeff_Z, g_pGameCVars->hud_ctrl_Curve_Z, true);
+	return fabsf(yaw) < 0.003f ? 0.f : yaw;
+}
+
 bool CPlayerInput::OnActionXIRotateYaw(EntityId entityId, const ActionId& actionId, int activationMode, float value)
 {
-	m_xi_deltaRotation.z = MapControllerValue(value, g_pGameCVars->hud_ctrl_Coeff_Z, g_pGameCVars->hud_ctrl_Curve_Z, true);
-	if(fabs(m_xi_deltaRotation.z) < 0.003f)
-		m_xi_deltaRotation.z = 0.f;//some dead point
+	m_xi_deltaRotation.z = MapControllerYaw(value);
 	return false;
 }
 

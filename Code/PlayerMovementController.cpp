@@ -1521,10 +1521,20 @@ void CPlayerMovementController::UpdateMovementState( SMovementState& state )
 	IVehicle *pVehicle = m_pPlayer->GetLinkedVehicle();
 	if (pVehicle)
 	{
-        IVehiclePart* gun = pVehicle->GetWeaponParentPart(pVehicle->GetCurrentWeaponId(m_pPlayer->GetEntityId()));
 		IMovementController *pVehicleMovementController = pVehicle->GetPassengerMovementController(m_pPlayer->GetEntityId());
 		if (pVehicleMovementController)
 			pVehicleMovementController->GetMovementState(state);
+
+		// Friendly-fire checks read the movement state, including on the gunner seat.
+		const EntityId gunId = gVR->MountedGunId();
+		if (gunId && m_pPlayer->IsClient() && gunId == pVehicle->GetCurrentWeaponId(m_pPlayer->GetEntityId()))
+		{
+			if (CWeapon* gun = m_pPlayer->GetWeapon(gunId))
+			{
+				gun->GetMuzzleOriginAndDirection(state.weaponPosition, state.fireDirection);
+				state.aimDirection = state.fireDirection;
+			}
+		}
 	}
 
 	const IAnimatedCharacter* pAC = m_pPlayer->GetAnimatedCharacter();

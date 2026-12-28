@@ -38,6 +38,15 @@ Choose **VR Settings → Weapons → Aim stabilization**.
 
 If you release your off hand, your weapon hand can keep aiming and firing. If you release your weapon hand first, your off hand keeps holding the weapon and firing is disabled. To fire again, bring your weapon hand to the main handle and squeeze Grip. Releasing both hands stows the weapon.
 
+## Mounted machine guns
+In the campaign, use your off-hand Grip to take a stationary machine gun. Release Grip, then squeeze and hold it with each hand near the matching handle. To leave the gun, press B on your weapon hand (Y for a left-handed setup).
+
+Turn horizontally with your usual turning stick. Both smooth and snap turning work. Move the handles left to aim right, or lower them to aim up. You can look around freely. If you move past a mechanical stop, bring your hands back to the handles to resume aiming.
+
+Fire with your weapon-hand trigger while holding its handle. You can fire one-handed with increased spread. Hold both handles for normal accuracy and squeeze the support trigger for aim stabilization. The gun cools down automatically after overheating.
+
+The HUD follows your head. To see where the barrel points, enable **VR Settings → Weapons → Crosshair helper for player weapons**. The dot follows the gun even when you look away. Shots can spread around it.
+
 ## Weapon scopes
 The experimental ACOG lens magnifies the view inside the assault scope by 4×. Look down the tube with either eye. Moving the weapon farther away narrows the visible area. Move your eye toward the center of the eyepiece to see more of the image. The rest of the world stays in VR.
 

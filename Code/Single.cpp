@@ -932,6 +932,8 @@ bool CSingle::CanFire(bool considerAmmo) const
 	if (considerAmmo && m_pWeapon->UsesVRManualReload(this) && !m_pWeapon->HasVRChamberedRound(*this))
 		return false;
 
+	if (gVR->MountedGunId() == m_pWeapon->GetEntityId() && !gVR->HasMountedGrip(gVR->GetHandSide(WEAPON_HAND)))
+		return false;
 	if (gVR->IsWeaponHeldOnlyByOffHand(m_pWeapon->GetEntityId()))
 		return false;
 	if (gVR->UsesIndependentPistolGrip(*m_pWeapon) && (!gVR->IsPistolEquipped(m_pWeapon->GetEntityId())
@@ -1504,8 +1506,10 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 		return false;
 	}
 
-	// Aim assistance
-	m_pWeapon->AssistAiming();
+	// With the HUD on the headset the centre of the view is unrelated to the barrel.
+	const bool mountedVR = gVR->MountedGunId() == m_pWeapon->GetEntityId();
+	if (!mountedVR)
+		m_pWeapon->AssistAiming();
 
   bool bHit = false;
   ray_hit rayhit;
@@ -1520,8 +1524,8 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	if(m_fireparams.advanced_AAim)
 		m_pWeapon->AdvancedAssistAiming(m_fireparams.advanced_AAim_Range,pos,dir);
 
-  if (!gEnv->bMultiplayer && clientIsShooter && m_fireparams.crosshair_assist_range > 0.0f && !m_pWeapon->IsZoomed())
-    CrosshairAssistAiming(pos, dir, &rayhit);
+	if (!mountedVR && !gEnv->bMultiplayer && clientIsShooter && m_fireparams.crosshair_assist_range > 0.f && !m_pWeapon->IsZoomed())
+		CrosshairAssistAiming(pos, dir, &rayhit);
 
 	const char *action = m_actions.fire_cock.c_str();
 	bool zoomedCock = m_fireparams.unzoomed_cock && m_pWeapon->IsZoomed() && (ammoCount != 1);
@@ -1833,8 +1837,9 @@ Vec3 CSingle::GetProbableHit(float range, bool *pbHit, ray_hit *pHit) const
   static IPhysicalEntity* pSkipEntities[10];
   int nSkip = GetSkipEntities(m_pWeapon, pSkipEntities, 10);
 
+	const bool mountedVR = gVR->MountedGunId() == m_pWeapon->GetEntityId();
   IWeaponFiringLocator *pLocator = m_pWeapon->GetFiringLocator();
-  if (pLocator)
+  if (pLocator && !mountedVR)
   {
     Vec3 hit;
     if (pLocator->GetProbableHit(m_pWeapon->GetEntityId(), this, hit))
@@ -1842,7 +1847,12 @@ Vec3 CSingle::GetProbableHit(float range, bool *pbHit, ray_hit *pHit) const
   }
 
   IMovementController * pMC = pActor ? pActor->GetMovementController() : 0;
-  if (pMC)
+  if (mountedVR)
+  {
+    m_pWeapon->GetMuzzleOriginAndDirection(pos, dir);
+    dir *= range;
+  }
+  else if (pMC)
   {
     SMovementState info;
     pMC->GetMovementState(info);
@@ -1944,7 +1954,8 @@ Vec3 CSingle::GetFiringPos(const Vec3 &probableHit) const
 {
   static Vec3 pos;
 
-	if (m_pWeapon->GetOwnerActor() == gVR->GetLocalPlayer() && !m_pWeapon->IsMounted())
+	if (gVR->MountedGunId() == m_pWeapon->GetEntityId() ||
+		(m_pWeapon->GetOwnerActor() == gVR->GetLocalPlayer() && !m_pWeapon->IsMounted()))
 	{
 		Vec3 origin, direction;
 		m_pWeapon->GetFiringOriginAndDirection(origin, direction);
@@ -2011,7 +2022,8 @@ Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
 {
   static Vec3 dir;
 
-	if (m_pWeapon->GetOwnerActor() == gVR->GetLocalPlayer() && !m_pWeapon->IsMounted())
+	if (gVR->MountedGunId() == m_pWeapon->GetEntityId() ||
+		(m_pWeapon->GetOwnerActor() == gVR->GetLocalPlayer() && !m_pWeapon->IsMounted()))
 	{
 		Vec3 origin, direction;
 		m_pWeapon->GetFiringOriginAndDirection(origin, direction);
@@ -2197,6 +2209,9 @@ Vec3 CSingle::ApplySpread(const Vec3 &dir, float spread)
 //------------------------------------------------------------------------
 Vec3 CSingle::GetTracerPos(const Vec3 &firingPos, bool ooa)
 {
+	if (gVR->MountedGunId() == m_pWeapon->GetEntityId())
+		return firingPos;
+
 	int id=m_pWeapon->GetStats().fp?0:1;
 	int slot=id?CItem::eIGS_ThirdPerson:CItem::eIGS_FirstPerson;
 	const char *helper=0;
@@ -2588,12 +2603,12 @@ float CSingle::GetSpread() const
 	}
 
 	IZoomMode *pZoomMode= m_pWeapon->GetZoomMode(m_pWeapon->GetCurrentZoomMode());
-	if (!pZoomMode)
-		return (speedSpread+rotationSpread+m_spread)*stanceScale;
-
-	return pZoomMode->GetRecoilScale()*(speedSpread+rotationSpread+m_spread)*stanceScale;
-
-	//return (speedSpread+m_spread)*stanceScale;
+	const float zoomScale = pZoomMode ? pZoomMode->GetRecoilScale() : 1.f;
+	const float spread = zoomScale * (speedSpread + rotationSpread + m_spread) * stanceScale;
+	// ShiTen starts at 0.015 degrees. A multiplier alone barely affects short bursts.
+	if (gVR->MountedGunId() == m_pWeapon->GetEntityId() && !gVR->HasMountedGrip(gVR->GetHandSide(OFF_HAND)))
+		return max(3.f, spread * 2.f);
+	return spread;
 }
 
 //------------------------------------------------------------------------
@@ -3082,7 +3097,8 @@ void CSingle::RecoilImpulse(const Vec3& firingPos, const Vec3& firingDir)
 			else
 			{
 				gXR->GetInput()->SendHapticEvent(WEAPON_HAND, 0.05f, max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
-				if (gVR->IsOffHandGrabbingWeapon())
+				if (gVR->IsOffHandGrabbingWeapon()
+					|| (gVR->MountedGunId() == m_pWeapon->GetEntityId() && gVR->HasMountedGrip(gVR->GetHandSide(OFF_HAND))))
 					gXR->GetInput()->SendHapticEvent(OFF_HAND, 0.05f, max(0.35f, fabsf(m_recoilparams.back_impulse) * 2.0f));
 
 				const char* weaponClass = m_pWeapon->GetEntity()->GetClass()->GetName();

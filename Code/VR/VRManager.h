@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 
 #include "EVRHand.h"
+#include "VRMountedAim.h"
 #include "VRWeaponEquipment.h"
 #include "HUD/HUD.h"
 
@@ -99,6 +100,13 @@ public:
 	void SetVehicleHud();
 
 	void CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weapon);
+	CWeapon* GetMountedGun(CPlayer* player, EntityId selecting = 0) const;
+	EntityId MountedGunId() const { return m_mountedGun.weapon; }
+	bool HasMountedGrip(int side) const { return m_mountedGun.held[side]; }
+	void ResetMountedGun(bool keepView);
+	void UpdateMountedGun(CPlayer& player, CWeapon& gun, const bool (&down)[2],
+		const bool (&pressed)[2], bool stabilize, float turn);
+	Ang3 MountedGunRotation(CPlayer& player) const;
 	ISkeletonPose* GetRightPistolSupportPose() const;
 
 	bool BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::SWeaponAccessorySlot>& slots);
@@ -214,6 +222,20 @@ private:
 		void Release(const QuatT& grip, float dt);
 	};
 	StabilizedGrip m_stabilizedGrip;
+	struct MountedGun
+	{
+		EntityId weapon = 0;
+		bool held[2] = {};
+		VRMountedAim aim;
+		Matrix34 view = Matrix34(IDENTITY);
+		Vec3 eyeOffset = Vec3(ZERO);
+		float mountYaw = 0.f;
+		bool independentYaw = false;
+		Matrix34 neutralSlot = Matrix34(IDENTITY);
+		Vec3 pivot = Vec3(ZERO);
+	};
+	MountedGun m_mountedGun;
+	int StabilizeGrip(const QuatT& grip, int support, bool pressed);
 	BinocularProjection m_binocularProjection;
 	float m_binocularInverseDepth = 0.f;
 	void UpdateBinocularPose(const Quat& head, const Vec3& center, float zoomScale, float hold);
