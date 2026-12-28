@@ -128,6 +128,7 @@ void VRRenderer::Init()
 
 void VRRenderer::Shutdown()
 {
+	UpdateScopeShadows(false);
 	m_gui.Shutdown();
 }
 
@@ -152,10 +153,27 @@ void VRRenderer::Render(SystemRenderFunc renderFunc, ISystem* pSystem)
 
 	gVR->AwaitFrame();
 
-	RenderSingleEye(0, renderFunc, pSystem);
+	// Always let the normal stereo pair establish the scene and shadow maps
+	// before the narrow scope camera can affect the engine's per-frame state.
+	CWeapon* scopeWeapon = PrepareScope();
+	UpdateScopeShadows(scopeWeapon && g_pGameCVars->vr_acog_stable_shadows);
+	m_scopeActive = scopeWeapon != nullptr;
+	CCamera views[2] = { m_originalViewCamera, m_originalViewCamera };
+	ID3D10Texture2D* eyes[2];
+	eyes[0] = RenderSingleEye(0, renderFunc, pSystem, views[0]);
 	// need to call RenderBegin to reset state, otherwise we get messed up object culling and other issues
 	pSystem->RenderBegin();
-	RenderSingleEye(1, renderFunc, pSystem);
+	eyes[1] = RenderSingleEye(1, renderFunc, pSystem, views[1]);
+
+	// Both eye textures are still owned by D3D10 until FinishFrame. Composite
+	// this frame's image directly into them without another full-eye copy.
+	if (scopeWeapon && RenderScope(*scopeWeapon, renderFunc, pSystem))
+	{
+		for (int eye = 0; eye < 2; ++eye)
+			if (m_scope.visible[eye])
+				gVRRenderUtils->DrawScope(eyes[eye], views[eye], m_scope, m_scope.bounds[eye]);
+	}
+	m_scopeActive = false;
 
 	Vec2i renderSize = gVR->GetRenderSize();
 	gEnv->pRenderer->SetScissor(0, 0, renderSize.x, renderSize.y);
@@ -295,22 +313,127 @@ VRRenderMode VRRenderer::GetRenderMode() const
 
 extern void DrawHUDFaders();
 
-void VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* pSystem)
+void VRRenderer::UpdateScopeShadows(bool active)
 {
-	VRRenderMode renderMode = GetRenderMode();
+	// The engine's multi-frame sun shadow cache is independent of our
+	// within-frame shadow reuse. Only change it on entering/leaving the optic.
+	if (active == (m_savedSunShadowCache >= 0))
+		return;
+	ICVar* cache = gEnv->pConsole->GetCVar("e_gsm_cache");
+	if (!cache)
+		return;
+	if (active)
+	{
+		m_savedSunShadowCache = cache->GetIVal();
+		if (m_savedSunShadowCache != 0)
+			cache->Set(0);
+		if (cache->GetIVal() != 0)
+		{
+			CryLogAlways("[ACOG] Could not suspend e_gsm_cache (current %d)", cache->GetIVal());
+			m_savedSunShadowCache = 0;
+		}
+	}
+	else
+	{
+		if (m_savedSunShadowCache != 0 && cache->GetIVal() == 0)
+			cache->Set(m_savedSunShadowCache);
+		m_savedSunShadowCache = -1;
+	}
+}
 
-	m_currentEye = eye;
+bool VRRenderer::RenderScope(CWeapon& weapon, SystemRenderFunc renderFunc, ISystem* pSystem)
+{
+	IDXGISwapChain* swapChain = gVR->GetSwapChain();
+	if (!swapChain)
+		return false;
 
+	IRenderer* renderer = gEnv->pRenderer;
+	const CCamera previousCamera = renderer->GetCamera();
+	DXGI_SWAP_CHAIN_DESC desc = {};
+	if (FAILED(swapChain->GetDesc(&desc)) || !desc.BufferDesc.Width || !desc.BufferDesc.Height)
+		return false;
+	const Vec2i full(desc.BufferDesc.Width, desc.BufferDesc.Height);
+	Vec2i capture = m_scope.captureSize;
+	CCamera camera = m_scope.camera;
+	const float eyeFov = gXR->GetSymmetricVerticalFov();
+	const float halfY = tanf(camera.GetFov() * 0.5f);
+	const float halfX = halfY * camera.GetProjRatio();
+	const float scale = tanf(eyeFov * 0.5f) / halfY;
+	const float tileX = scale * capture.x / full.x;
+	const float tileY = scale * capture.y / full.y;
+	// The engine resets a small viewport during Render. Keep its surface
+	// unchanged and project the optical field into a centered subrectangle.
+	// The logical camera retains the eye FOV for view-dependent scene updates.
+	const bool tiled = desc.SampleDesc.Count == 1 && capture.y < full.y
+		&& full.x == camera.GetViewSurfaceX() && full.y == camera.GetViewSurfaceZ()
+		&& tileX > 1.f && tileY > 1.f;
+	if (tiled)
+	{
+		camera.SetFrustum(full.x, full.y, eyeFov, camera.GetNearPlane(), camera.GetFarPlane());
+		// Limit object submission to the patch plus a small edge margin.
+		camera.UpdateFrustumFromVRRaw(-1.04f * halfX, 1.04f * halfX, -1.04f * halfY, 1.04f * halfY);
+	}
+	else
+		capture = full;
+
+	m_currentEye = 2;
+	pSystem->RenderBegin();
+	if (tiled)
+		renderer->SetRenderTile((tileX - 1.f) * 0.5f, (tileY - 1.f) * 0.5f, tileX, tileY);
+
+	IEntity* entity = weapon.GetEntity();
+	const int slot = CItem::eIGS_FirstPerson;
+	const uint32 flags = entity->GetSlotFlags(slot);
+	entity->SetSlotFlags(slot, flags & ~ENTITY_SLOT_RENDER);
+	RenderWorld(camera, renderFunc, pSystem, false);
+	if (tiled)
+		renderer->SetRenderTile();
+	entity->SetSlotFlags(slot, flags);
+	DrawHUDFaders();
+	m_currentEye = -1;
+
+	const bool captured = gVRRenderUtils->CaptureScope(swapChain, capture);
+	renderer->SetCamera(previousCamera);
+	return captured;
+}
+
+void VRRenderer::RenderWorld(CCamera& camera, SystemRenderFunc renderFunc, ISystem* pSystem, bool drawHelpers)
+{
 	ICVar* particlesDebug = gEnv->pConsole->GetCVar("e_particles_debug");
 	int origParticlesDebug = particlesDebug ? particlesDebug->GetIVal() : 0;
-	if (particlesDebug && eye == 1)
+	const int flags = particlesDebug ? particlesDebug->GetFlags() : 0;
+	if (particlesDebug && m_currentEye > 0)
 	{
-		// this disables updating of the particles system, to avoid doing extra work for the second eye
-		particlesDebug->SetFlags(particlesDebug->GetFlags() & (~VF_CHEAT));
+		// Only the first eye advances the particle simulation.
+		particlesDebug->SetFlags(flags & ~VF_CHEAT);
 		particlesDebug->Set((int)(origParticlesDebug | AlphaBit('z')));
 	}
 
-	CCamera eyeCam = m_originalViewCamera;
+	pSystem->SetViewCamera(camera);
+	m_viewCamOverridden = true;
+	ColorF black(0, 0, 0, 1);
+	gEnv->pRenderer->ClearBuffer(FRT_CLEAR_COLOR | FRT_CLEAR_IMMEDIATE, &black);
+	renderFunc(pSystem);
+	if (drawHelpers)
+	{
+		gVR->DrawGrenadeArc();
+		if (!m_scopeActive)
+			DrawCrosshair();
+	}
+
+	if (particlesDebug && m_currentEye > 0)
+	{
+		particlesDebug->Set(origParticlesDebug);
+		particlesDebug->SetFlags(flags);
+	}
+	pSystem->SetViewCamera(m_originalViewCamera);
+	m_viewCamOverridden = false;
+}
+
+ID3D10Texture2D* VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* pSystem, CCamera& eyeCam)
+{
+	VRRenderMode renderMode = GetRenderMode();
+	m_currentEye = eye;
 	if (renderMode == RM_VR || renderMode == RM_BINOCULARS)
 	{
 		gVR->ModifyViewCamera(eye, eyeCam);
@@ -321,37 +444,23 @@ void VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* 
 	{
 		gVR->ModifyViewCameraFor3DCinema(eye, eyeCam);
 	}
-	pSystem->SetViewCamera(eyeCam);
-	m_viewCamOverridden = true;
-
-	ColorF black(0, 0, 0, 1);
-	gEnv->pRenderer->ClearBuffer(FRT_CLEAR_COLOR | FRT_CLEAR_IMMEDIATE, &black);
-
 	CFlashMenuObject* menu = static_cast<CGame*>(gEnv->pGame)->GetMenu();
 	// do not render while in menu, as it shows a rotating game world that is disorienting
 	if (!menu->IsMenuActive() && renderMode != RM_2D)
 	{
-		renderFunc(pSystem);
-		if (renderMode == RM_VR)
-		{
-			gVR->DrawGrenadeArc();
-			DrawCrosshair();
-		}
+		RenderWorld(eyeCam, renderFunc, pSystem, renderMode == RM_VR);
 	}
-
-	pSystem->SetViewCamera(m_originalViewCamera);
-	m_viewCamOverridden = false;
+	else
+	{
+		ColorF black(0, 0, 0, 1);
+		gEnv->pRenderer->ClearBuffer(FRT_CLEAR_COLOR | FRT_CLEAR_IMMEDIATE, &black);
+	}
 
 	DrawHUDFaders();
 
-	gVR->CaptureEye(eye);
-
-	if (particlesDebug && eye == 1)
-	{
-		particlesDebug->Set(origParticlesDebug);
-	}
-
+	ID3D10Texture2D* texture = gVR->CaptureEye(eye);
 	m_currentEye = -1;
+	return texture;
 }
 
 void VRRenderer::DrawCrosshair()

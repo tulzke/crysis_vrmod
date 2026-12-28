@@ -502,6 +502,7 @@
     <ClCompile Include="VR\VRGui.cpp" />
     <ClCompile Include="VR\VRHaptics.cpp" />
     <ClCompile Include="VR\VRRenderer.cpp" />
+    <ClCompile Include="VR\VRScope.cpp" />
     <ClCompile Include="VR\VRManager.cpp" />
     <ClCompile Include="VR\VRWeaponEquipment.cpp" />
     <ClCompile Include="VR\VRGrenades.cpp" />
@@ -947,6 +948,12 @@
     <ResourceCompile Include="GameDll.rc" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\Scope.ps.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>4.1</ShaderModel>
+      <VariableName>g_ShaderScopePS</VariableName>
+      <HeaderFileOutput>$(IntDir)Shaders\generated\ShaderScopePS.h</HeaderFileOutput>
+    </FxCompile>
     <FxCompile Include="Shaders\DrawTexture.ps.hlsl">
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>4.1</ShaderModel>

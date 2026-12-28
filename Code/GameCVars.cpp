@@ -907,6 +907,13 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_enable_frustum_tweaks", &vr_enable_frustum_tweaks, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, sets up asymmetric frustum culling for VR");
 	pConsole->Register("vr_controller_smoothing", &vr_controller_smoothing, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Enable controller smoothing");
 	pConsole->Register("vr_controller_smoothing_speed", &vr_controller_smoothing_speed, 50, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controller smoothing speed");
+	pConsole->Register("vr_acog_pip", &vr_acog_pip, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Use a 4x lens for the assault scope instead of cinema zoom");
+	pConsole->Register("vr_acog_adaptive", &vr_acog_adaptive, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Capture the visible ACOG image from the center of the scene at adaptive resolution");
+	pConsole->Register("vr_acog_stable_shadows", &vr_acog_stable_shadows, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Suspend multi-frame sun shadow caching while rendering the ACOG");
+	pConsole->Register("vr_acog_radius_mm", &vr_acog_radius_mm, 12.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope clear lens radius in mm (maximum 12)");
+	pConsole->Register("vr_acog_right_mm", &vr_acog_right_mm, 0.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope horizontal lens correction in mm");
+	pConsole->Register("vr_acog_up_mm", &vr_acog_up_mm, 0.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope vertical lens correction in mm");
+	pConsole->Register("vr_acog_forward_mm", &vr_acog_forward_mm, 0.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope lens depth correction in mm");
 	pConsole->Register("vr_binocular_smoothing_ms", &vr_binocular_smoothing_ms, 40.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular view smoothing in milliseconds; 0 disables smoothing");
 	pConsole->Register("vr_binocular_hold_deg", &vr_binocular_hold_deg, 0.08f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Binocular aim hold radius in degrees at 8x; 0 uses constant smoothing");
 	pConsole->Register("vr_binocular_distance", &vr_binocular_distance, 3.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Minimum apparent distance of the binocular reticle and target in meters");
@@ -919,6 +926,13 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 
 void SCVars::ReleaseVRCVars(IConsole* pConsole)
 {
+	pConsole->UnregisterVariable("vr_acog_pip", true);
+	pConsole->UnregisterVariable("vr_acog_adaptive", true);
+	pConsole->UnregisterVariable("vr_acog_stable_shadows", true);
+	pConsole->UnregisterVariable("vr_acog_radius_mm", true);
+	pConsole->UnregisterVariable("vr_acog_right_mm", true);
+	pConsole->UnregisterVariable("vr_acog_up_mm", true);
+	pConsole->UnregisterVariable("vr_acog_forward_mm", true);
 	pConsole->UnregisterVariable("vr_binocular_smoothing_ms", true);
 	pConsole->UnregisterVariable("vr_binocular_hold_deg", true);
 	pConsole->UnregisterVariable("vr_binocular_distance", true);

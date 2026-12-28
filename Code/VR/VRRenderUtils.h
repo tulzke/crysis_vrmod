@@ -17,6 +17,12 @@ private:
     ComPtr<ID3D10Device> device;
 	ComPtr<ID3D10VertexShader> vertexShader;
 	ComPtr<ID3D10PixelShader> pixelShader;
+	ComPtr<ID3D10GeometryShader> geometryShader;
+	ComPtr<ID3D10ShaderResourceView> resource;
+	ComPtr<ID3D10SamplerState> sampler;
+	ComPtr<ID3D10BlendState> blend;
+	FLOAT blendFactor[4];
+	UINT sampleMask;
 	ComPtr<ID3D10InputLayout> inputLayout;
 	D3D10_PRIMITIVE_TOPOLOGY topology;
 	ID3D10Buffer *vertexBuffers[D3D10_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
@@ -36,6 +42,8 @@ private:
 	ComPtr<ID3D10Buffer> psConstantBuffer;
 };
 
+struct ScopeProjection;
+
 class VRRenderUtils
 {
 public:
@@ -44,9 +52,16 @@ public:
     void Init(ID3D10Device* device);
     void Shutdown();
     void CopyEyeToScreenMirror(ID3D10ShaderResourceView* eyeTexture, const RectF& bounds);
+	bool CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size);
+	void DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, const ScopeProjection& scope, const Vec4& bounds);
 
 private:
     ComPtr<ID3D10Device> m_device;
+	ComPtr<ID3D10PixelShader> m_scopeShader;
+	ComPtr<ID3D10Buffer> m_scopeConstants;
+	ComPtr<ID3D10Texture2D> m_scopeTexture;
+	ComPtr<ID3D10ShaderResourceView> m_scopeView;
+	ComPtr<ID3D10SamplerState> m_scopeSampler;
     ComPtr<ID3D10VertexShader> m_fullScreenTriVertexShader;
     ComPtr<ID3D10PixelShader> m_drawTexturePixelShader;
     ComPtr<ID3D10SamplerState> m_sampler;

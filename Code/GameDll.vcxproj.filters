@@ -689,6 +689,9 @@
     <ClCompile Include="VR\VRRenderer.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
+    <ClCompile Include="VR\VRScope.cpp">
+      <Filter>VR Mod</Filter>
+    </ClCompile>
     <ClCompile Include="VR\VRManager.cpp">
       <Filter>VR Mod</Filter>
     </ClCompile>
@@ -2008,6 +2011,9 @@
     </CustomBuild>
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\Scope.ps.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
     <FxCompile Include="Shaders\DrawTexture.ps.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

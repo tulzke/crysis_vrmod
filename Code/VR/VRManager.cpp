@@ -242,10 +242,10 @@ void VRManager::AwaitFrame()
 	m_prevViewYaw = m_updatedViewYaw;
 }
 
-void VRManager::CaptureEye(int eye)
+ID3D10Texture2D* VRManager::CaptureEye(int eye)
 {
 	if (!m_swapchain)
-		return;
+		return nullptr;
 
 	if (!m_device)
 		InitDevice(m_swapchain.Get());
@@ -254,7 +254,7 @@ void VRManager::CaptureEye(int eye)
 	{
 		CreateEyeTexture(eye);
 		if (!m_eyeTextures[eye])
-			return;
+			return nullptr;
 	}
 
 	D3D10_TEXTURE2D_DESC desc;
@@ -265,11 +265,12 @@ void VRManager::CaptureEye(int eye)
 		// recreate with new resolution
 		CreateEyeTexture(eye);
 		if (!m_eyeTextures[eye])
-			return;
+			return nullptr;
 	}
 
 	// acquire and copy the current swap chain buffer to the eye texture
-	CopyBackbufferToTexture(m_eyeTextures[eye].Get());
+	auto* texture = m_eyeTextures[eye].Get();
+	return CopyBackbufferToTexture(texture) ? texture : nullptr;
 }
 
 void VRManager::CaptureHUD()
@@ -2101,7 +2102,9 @@ void VRManager::CreateEyeTexture(int eye)
 {
 	Vec2i size = GetRenderSize();
 	CryLogAlways("Creating eye texture %i: %i x %i", eye, size.x, size.y);
-	CreateSharedTexture(m_eyeTextures[eye], m_eyeTextures11[eye], size.x, size.y);
+	CreateSharedTexture(m_eyeTextures[eye], m_eyeTextures11[eye], size.x, size.y, D3D10_BIND_RENDER_TARGET);
+	if (!m_eyeTextures[eye])
+		return;
 
 	D3D10_SHADER_RESOURCE_VIEW_DESC srvDesc;
 	srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -2118,7 +2121,7 @@ void VRManager::CreateHUDTexture()
 	CreateSharedTexture(m_hudTexture, m_hudTexture11, size.x, size.y);
 }
 
-void VRManager::CreateSharedTexture(ComPtr<ID3D10Texture2D> &texture, ComPtr<ID3D11Texture2D> &texture11, int width, int height)
+void VRManager::CreateSharedTexture(ComPtr<ID3D10Texture2D> &texture, ComPtr<ID3D11Texture2D> &texture11, int width, int height, UINT extraBindings)
 {
 	if (!m_device || !m_device11)
 		return;
@@ -2131,7 +2134,7 @@ void VRManager::CreateSharedTexture(ComPtr<ID3D10Texture2D> &texture, ComPtr<ID3
 	desc.ArraySize = 1;
 	desc.MipLevels = 1;
 	desc.Usage = D3D10_USAGE_DEFAULT;
-	desc.BindFlags = D3D10_BIND_SHADER_RESOURCE;
+	desc.BindFlags = D3D10_BIND_SHADER_RESOURCE | extraBindings;
 	desc.MiscFlags = D3D10_RESOURCE_MISC_SHARED_KEYEDMUTEX;
 	HRESULT hr = m_device->CreateTexture2D(&desc, nullptr, texture.ReleaseAndGetAddressOf());
 	if (hr != S_OK)
@@ -2152,7 +2155,7 @@ void VRManager::CreateSharedTexture(ComPtr<ID3D10Texture2D> &texture, ComPtr<ID3
 	}
 }
 
-void VRManager::CopyBackbufferToTexture(ID3D10Texture2D *target)
+bool VRManager::CopyBackbufferToTexture(ID3D10Texture2D *target)
 {
 	// acquire and copy the current swap chain buffer to the HUD texture
 	ComPtr<ID3D10Texture2D> backbuffer;
@@ -2160,7 +2163,7 @@ void VRManager::CopyBackbufferToTexture(ID3D10Texture2D *target)
 	if (!backbuffer)
 	{
 		CryLogAlways("Error: failed to acquire current swapchain buffer");
-		return;
+		return false;
 	}
 
 	AcquireTextureSync(target, 0);
@@ -2175,6 +2178,7 @@ void VRManager::CopyBackbufferToTexture(ID3D10Texture2D *target)
 	{
 		m_device->CopyResource(target, backbuffer.Get());
 	}
+	return true;
 }
 
 void VRManager::AcquireTextureSync(ID3D10Texture2D* target, int key)

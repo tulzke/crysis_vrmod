@@ -474,6 +474,13 @@ struct SCVars
 
 	int vr_controller_smoothing;
 	float vr_controller_smoothing_speed;
+	int vr_acog_pip;
+	int vr_acog_adaptive;
+	int vr_acog_stable_shadows;
+	float vr_acog_radius_mm;
+	float vr_acog_right_mm;
+	float vr_acog_up_mm;
+	float vr_acog_forward_mm;
 	float vr_binocular_smoothing_ms;
 	float vr_binocular_hold_deg;
 	float vr_binocular_distance;

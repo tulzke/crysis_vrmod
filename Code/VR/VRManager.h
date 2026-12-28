@@ -44,7 +44,8 @@ public:
 
 	void AwaitFrame();
 
-	void CaptureEye(int eye);
+	// Borrowed D3D10 target. FinishFrame hands the texture to D3D11.
+	ID3D10Texture2D* CaptureEye(int eye);
 	void CaptureHUD();
 
 	IDXGISwapChain* GetSwapChain() const { return m_swapchain.Get(); }
@@ -197,8 +198,8 @@ private:
 	void InitDevice(IDXGISwapChain* swapchain);
 	void CreateEyeTexture(int eye);
 	void CreateHUDTexture();
-	void CreateSharedTexture(ComPtr<ID3D10Texture2D>& texture, ComPtr<ID3D11Texture2D>& texture11, int width, int height);
-	void CopyBackbufferToTexture(ID3D10Texture2D *target);
+	void CreateSharedTexture(ComPtr<ID3D10Texture2D>& texture, ComPtr<ID3D11Texture2D>& texture11, int width, int height, UINT extraBindings = 0);
+	bool CopyBackbufferToTexture(ID3D10Texture2D *target);
 
 	void AcquireTextureSync(ID3D10Texture2D* target, int key);
 	void AcquireTextureSync(ID3D11Texture2D* target, int key);

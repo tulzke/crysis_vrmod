@@ -6,10 +6,16 @@
 #include "VRRenderer.h"
 #include "Shaders/generated/ShaderDrawTexturePS.h"
 #include "Shaders/generated/ShaderFullScreenTriVS.h"
+#include "Shaders/generated/ShaderScopePS.h"
 
 namespace
 {
 	VRRenderUtils s_VRRenderUtils;
+	struct ScopeConstants
+	{
+		Vec4 right, up, forward, pupil, rear;
+		Vec4 captureRight, captureUp, captureForward;
+	};
 }
 
 VRRenderUtils *gVRRenderUtils = &s_VRRenderUtils;
@@ -19,6 +25,10 @@ D3D10StateGuard::D3D10StateGuard(ID3D10Device* dvc)
 	device = dvc;
 	device->VSGetShader(vertexShader.ReleaseAndGetAddressOf());
 	device->PSGetShader(pixelShader.ReleaseAndGetAddressOf());
+	device->GSGetShader(geometryShader.GetAddressOf());
+	device->PSGetShaderResources(0, 1, resource.GetAddressOf());
+	device->PSGetSamplers(0, 1, sampler.GetAddressOf());
+	device->OMGetBlendState(blend.GetAddressOf(), blendFactor, &sampleMask);
 	device->IAGetInputLayout(inputLayout.ReleaseAndGetAddressOf());
 	device->IAGetPrimitiveTopology(&topology);
 	device->IAGetVertexBuffers(0, D3D10_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT, vertexBuffers, strides, offsets);
@@ -36,6 +46,9 @@ D3D10StateGuard::~D3D10StateGuard()
 {
 	device->VSSetShader(vertexShader.Get());
 	device->PSSetShader(pixelShader.Get());
+	device->GSSetShader(geometryShader.Get());
+	device->PSSetSamplers(0, 1, sampler.GetAddressOf());
+	device->OMSetBlendState(blend.Get(), blendFactor, sampleMask);
 	device->IASetInputLayout(inputLayout.Get());
 	device->IASetPrimitiveTopology(topology );
 	device->IASetVertexBuffers(0, D3D10_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT, vertexBuffers, strides, offsets);
@@ -46,6 +59,7 @@ D3D10StateGuard::~D3D10StateGuard()
 	}
 	device->IASetIndexBuffer(indexBuffer.Get(), format, offset);
 	device->OMSetRenderTargets(D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT, renderTargets, depthStencil.Get());
+	device->PSSetShaderResources(0, 1, resource.GetAddressOf());
 	for (auto& renderTarget : renderTargets)
 	{
 		if (renderTarget) {
@@ -69,6 +83,11 @@ void VRRenderUtils::Init(ID3D10Device* device)
 	m_device = device;
 	CHECK_D3D10(m_device->CreateVertexShader(g_ShaderFullScreenTriVS, sizeof(g_ShaderFullScreenTriVS), m_fullScreenTriVertexShader.ReleaseAndGetAddressOf()));
 	CHECK_D3D10(m_device->CreatePixelShader(g_ShaderDrawTexturePS, sizeof(g_ShaderDrawTexturePS), m_drawTexturePixelShader.ReleaseAndGetAddressOf()));
+	CHECK_D3D10(m_device->CreatePixelShader(g_ShaderScopePS, sizeof(g_ShaderScopePS), m_scopeShader.ReleaseAndGetAddressOf()));
+	D3D10_BUFFER_DESC buffer = {};
+	buffer.ByteWidth = sizeof(ScopeConstants);
+	buffer.BindFlags = D3D10_BIND_CONSTANT_BUFFER;
+	CHECK_D3D10(m_device->CreateBuffer(&buffer, nullptr, m_scopeConstants.ReleaseAndGetAddressOf()));
 
 	D3D10_SAMPLER_DESC sd;
 	sd.Filter = D3D10_FILTER_MIN_MAG_MIP_POINT;
@@ -81,6 +100,8 @@ void VRRenderUtils::Init(ID3D10Device* device)
 	sd.MinLOD = 0;
 	sd.MaxLOD = 0;
 	CHECK_D3D10(m_device->CreateSamplerState(&sd, m_sampler.ReleaseAndGetAddressOf()));
+	sd.Filter = D3D10_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+	CHECK_D3D10(m_device->CreateSamplerState(&sd, m_scopeSampler.ReleaseAndGetAddressOf()));
 
 	D3D10_RASTERIZER_DESC rd;
 	rd.FillMode = D3D10_FILL_SOLID;
@@ -118,6 +139,11 @@ void VRRenderUtils::Init(ID3D10Device* device)
 
 void VRRenderUtils::Shutdown()
 {
+	m_scopeView.Reset();
+	m_scopeTexture.Reset();
+	m_scopeConstants.Reset();
+	m_scopeShader.Reset();
+	m_scopeSampler.Reset();
 	m_disableDepth.Reset();
 	m_srcAlphaBlend.Reset();
 	m_NoBlend.Reset();
@@ -126,6 +152,114 @@ void VRRenderUtils::Shutdown()
 	m_drawTexturePixelShader.Reset();
 	m_fullScreenTriVertexShader.Reset();
 	m_device.Reset();
+}
+
+bool VRRenderUtils::CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size)
+{
+	if (!swapChain || !m_device || !m_scopeShader || !m_scopeConstants || !m_scopeSampler)
+		return false;
+	ComPtr<ID3D10Texture2D> backbuffer;
+	if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(backbuffer.GetAddressOf()))))
+		return false;
+
+	D3D10_TEXTURE2D_DESC src, dst = {};
+	backbuffer->GetDesc(&src);
+	if (size.x <= 0 || size.y <= 0 || UINT(size.x) > src.Width || UINT(size.y) > src.Height)
+		return false;
+	const bool full = UINT(size.x) == src.Width && UINT(size.y) == src.Height;
+	if (!full && src.SampleDesc.Count > 1)
+		return false;
+	if (m_scopeTexture)
+		m_scopeTexture->GetDesc(&dst);
+	if (!m_scopeView || dst.Width != UINT(size.x) || dst.Height != UINT(size.y) || dst.Format != src.Format)
+	{
+		m_scopeView.Reset();
+		dst = src;
+		dst.Width = size.x;
+		dst.Height = size.y;
+		dst.SampleDesc.Count = 1;
+		dst.SampleDesc.Quality = 0;
+		dst.BindFlags = D3D10_BIND_SHADER_RESOURCE;
+		dst.MiscFlags = 0;
+		CHECK_D3D10(m_device->CreateTexture2D(&dst, nullptr, m_scopeTexture.ReleaseAndGetAddressOf()));
+		if (!m_scopeTexture)
+			return false;
+		CHECK_D3D10(m_device->CreateShaderResourceView(m_scopeTexture.Get(), nullptr, m_scopeView.GetAddressOf()));
+		if (!m_scopeView)
+			return false;
+		ICVar* shadowCache = gEnv->pConsole->GetCVar("e_gsm_cache");
+		CryLogAlways("[ACOG] %s capture %ux%u from %ux%u, samples=%u, e_gsm_cache=%d",
+			full ? "Full" : "Center", dst.Width, dst.Height, src.Width, src.Height,
+			src.SampleDesc.Count, shadowCache ? shadowCache->GetIVal() : -1);
+	}
+	if (src.SampleDesc.Count > 1)
+		m_device->ResolveSubresource(m_scopeTexture.Get(), 0, backbuffer.Get(), 0, src.Format);
+	else if (full)
+		m_device->CopyResource(m_scopeTexture.Get(), backbuffer.Get());
+	else
+	{
+		const UINT x = (src.Width - dst.Width) / 2;
+		const UINT y = (src.Height - dst.Height) / 2;
+		const D3D10_BOX box = { x, y, 0, x + dst.Width, y + dst.Height, 1 };
+		m_device->CopySubresourceRegion(m_scopeTexture.Get(), 0, 0, 0, 0, backbuffer.Get(), 0, &box);
+	}
+	return true;
+}
+
+void VRRenderUtils::DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, const ScopeProjection& scope, const Vec4& bounds)
+{
+	if (!eyeTexture || !m_scopeView || !m_fullScreenTriVertexShader || !m_NoBlend || !m_disableDepth || !m_rasterizerState)
+		return;
+	ComPtr<ID3D10RenderTargetView> target;
+	if (FAILED(m_device->CreateRenderTargetView(eyeTexture, nullptr, target.GetAddressOf())))
+		return;
+
+	// Restrict composition to the projected aperture. Rebase the rays on
+	// the rounded pixel rectangle so sampling is identical to a full-eye pass.
+	D3D10_TEXTURE2D_DESC desc;
+	eyeTexture->GetDesc(&desc);
+	const int x = int(floorf(bounds.x * desc.Width)), y = int(floorf(bounds.y * desc.Height));
+	const int w = int(ceilf(bounds.z * desc.Width)) - x, h = int(ceilf(bounds.w * desc.Height)) - y;
+	if (w <= 0 || h <= 0)
+		return;
+	const Matrix34 localEye = scope.frame.GetInvertedFast() * eye.GetMatrix();
+	const float eyeY = tanf(0.5f * eye.GetFov());
+	const float eyeX = eyeY * eye.GetProjRatio();
+	const Vec3 right = localEye.GetColumn0() * eyeX;
+	const Vec3 up = localEye.GetColumn2() * eyeY;
+	const Vec3 center = localEye.GetColumn1() + right * ((2.f * x + w) / desc.Width - 1.f)
+		+ up * (1.f - (2.f * y + h) / desc.Height);
+	const Matrix33 crop = Matrix33(scope.frame).GetTransposed() * Matrix33(scope.camera.GetMatrix());
+	const float scopeY = tanf(0.5f * scope.camera.GetFov());
+	const float scopeX = scopeY * scope.camera.GetProjRatio();
+	ScopeConstants constants = {
+		Vec4(right * (float(w) / desc.Width), ScopeProjection::Zoom),
+		Vec4(up * (float(h) / desc.Height), 0.f),
+		Vec4(center, ScopeProjection::Field),
+		Vec4(localEye.GetTranslation(), scope.radius),
+		Vec4(scope.rear, scope.rearRadius),
+		Vec4(crop.GetColumn0() * (0.5f / scopeX), 0.f),
+		Vec4(crop.GetColumn2() * (0.5f / scopeY), 0.f),
+		Vec4(crop.GetColumn1(), 0.f)
+	};
+	m_device->UpdateSubresource(m_scopeConstants.Get(), 0, nullptr, &constants, 0, 0);
+
+	D3D10StateGuard guard(m_device.Get());
+	D3D10_VIEWPORT vp = { x, y, UINT(w), UINT(h), 0.f, 1.f };
+	m_device->RSSetViewports(1, &vp);
+	m_device->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
+	m_device->OMSetBlendState(m_NoBlend.Get(), nullptr, 0xffffffff);
+	m_device->OMSetDepthStencilState(m_disableDepth.Get(), 0);
+	m_device->RSSetState(m_rasterizerState.Get());
+	m_device->IASetInputLayout(nullptr);
+	m_device->IASetPrimitiveTopology(D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_device->VSSetShader(m_fullScreenTriVertexShader.Get());
+	m_device->GSSetShader(nullptr);
+	m_device->PSSetShader(m_scopeShader.Get());
+	m_device->PSSetConstantBuffers(0, 1, m_scopeConstants.GetAddressOf());
+	m_device->PSSetShaderResources(0, 1, m_scopeView.GetAddressOf());
+	m_device->PSSetSamplers(0, 1, m_scopeSampler.GetAddressOf());
+	m_device->Draw(3, 0);
 }
 
 void VRRenderUtils::CopyEyeToScreenMirror(ID3D10ShaderResourceView* eyeTexture, const RectF& bounds)

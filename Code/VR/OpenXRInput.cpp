@@ -1082,6 +1082,11 @@ void OpenXRInput::UpdateWeaponScopes()
 	if (!weapon || !weapon->HasScope())
 		return;
 
+	// Physical optics never start the game's fullscreen zoom. An existing
+	// zoom (e.g. after changing the setting) still needs its release action.
+	if (!weapon->IsZoomed() && !weapon->IsZooming() && gVRRenderer->UsesScopeLens(*weapon))
+		return;
+
 	bool twoHanded = gVR->IsOffHandGrabbingWeapon() && gVR->IsMainHandGrippingWeapon();
 	if (!weapon->IsZoomed() && !weapon->IsZooming())
 	{

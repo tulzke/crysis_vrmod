@@ -243,6 +243,31 @@ void VRGui::DrawSettingsMenu()
 		ImGui::SetItemTooltip("Draws a small sphere to help you aim");
 		g_pGameCVars->vr_weapon_crosshair = weaponCrosshair;
 
+		bool acog = g_pGameCVars->vr_acog_pip != 0;
+		ImGui::Checkbox("ACOG 4x VR lens (experimental)", &acog);
+		ImGui::SetItemTooltip("Look down the scope with either eye. Disable to use the original 2D zoom.");
+		g_pGameCVars->vr_acog_pip = acog;
+		if (acog)
+		{
+			bool adaptive = g_pGameCVars->vr_acog_adaptive != 0;
+			ImGui::Checkbox("Adaptive ACOG resolution", &adaptive);
+			ImGui::SetItemTooltip("Disable if the scope image is cropped or black on your system.");
+			g_pGameCVars->vr_acog_adaptive = adaptive;
+			bool stableShadows = g_pGameCVars->vr_acog_stable_shadows != 0;
+			ImGui::Checkbox("Stabilize ACOG shadows", &stableShadows);
+			ImGui::SetItemTooltip("Refresh sun shadows each frame while aiming. May cost GPU time.");
+			g_pGameCVars->vr_acog_stable_shadows = stableShadows;
+		}
+		if (acog && ImGui::TreeNode("ACOG lens alignment"))
+		{
+			g_pGameCVars->vr_acog_radius_mm = min(g_pGameCVars->vr_acog_radius_mm, 12.f);
+			ImGui::SliderFloat("Lens radius", &g_pGameCVars->vr_acog_radius_mm, 5.f, 12.f, "%.1f mm", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat("Right", &g_pGameCVars->vr_acog_right_mm, -40.f, 40.f, "%.1f mm", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat("Up", &g_pGameCVars->vr_acog_up_mm, -50.f, 50.f, "%.1f mm", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat("Forward", &g_pGameCVars->vr_acog_forward_mm, -100.f, 100.f, "%.1f mm", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::TreePop();
+		}
+
 		ImGui::SliderFloat("Vert. weapon angle offset", &g_pGameCVars->vr_weapon_pitch_offset, -45.f, 45.f);
 		ImGui::SetItemTooltip("Change the gun pitch relative to your controller");
 		ImGui::SliderFloat("Horz. weapon angle offset", &g_pGameCVars->vr_weapon_yaw_offset, -45.f, 45.f);

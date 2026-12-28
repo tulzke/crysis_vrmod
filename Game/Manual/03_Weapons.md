@@ -29,10 +29,13 @@ You can grab weapons with both hands to reduce spread and recoil. Bring your fre
 If you release your off hand, your weapon hand can keep aiming and firing. If you release your weapon hand first, your off hand keeps holding the weapon and firing is disabled. To fire again, bring your weapon hand to the main handle and squeeze Grip. Releasing both hands stows the weapon.
 
 ## Weapon scopes
-If your weapon has a scope equipped, you can enable the scope mode by grabbing the weapon with both hands and then moving your weapon hand close to your head. In this mode, the VR view will deactivate, and you will instead see the scope view in front of you. You can still aim the weapon with both of your hands. Move your hand away from your head or let go with the off hand to exit the scope view.
-If the scope has multiple zoom levels, you can choose between them by moving the right thumbstick up or down.
+The experimental ACOG lens magnifies the view inside the assault scope by 4×. Look down the tube with either eye. Moving the weapon farther away narrows the visible area. Move your eye toward the center of the eyepiece to see more of the image. The rest of the world stays in VR.
 
-*Note*: for activating the scope view, the distance between your hand and your head matters, *not* the distance between the visible scope and the head. This may feel a bit unintuitive initially, but I don't have easy access to the actual scope's position.
+If the image misses the rim, adjust **VR Settings → Weapons → ACOG lens alignment**. The lens requires an extra scene render while aiming. **Adaptive ACOG resolution** captures a central region sized to the visible part of the lens. Turn it off to try full resolution if the image is cropped or black.
+
+**Stabilize ACOG shadows** temporarily disables reuse of sun shadows from earlier frames while aiming. This can cost GPU time. To restore the original scope mode, turn off **ACOG 4x VR lens (experimental)**.
+
+For the sniper scope and the original scope mode, hold the weapon with both hands and bring your weapon hand close to your head. A zoomed view appears in front of you. Move the right thumbstick up or down to switch zoom levels if available. Move your weapon hand away from your head or release your support hand to exit.
 
 ## Throwing grenades
 In the campaign, a grenade floats in front of your belt when you have grenades in stock. Set its distance in VR Settings under Weapons. Reach for it with either free hand. The controller vibrates when you can grab it. Hold Grip to take it. Tap A/X with the hand holding the grenade near the pickup point to cycle through the types you have in stock.

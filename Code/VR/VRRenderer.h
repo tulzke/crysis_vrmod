@@ -6,6 +6,22 @@
 #include "Hooks.h"
 
 struct IDXGISwapChain;
+struct ID3D10Texture2D;
+class CWeapon;
+
+struct ScopeProjection
+{
+	static constexpr float Zoom = 4.f;
+	static constexpr float Field = 0.22f;
+	Matrix34 frame = Matrix34(IDENTITY); // Origin at the reticle, Y along the sight line.
+	Vec3 rear = Vec3(ZERO);              // Eyepiece opening in reticle coordinates.
+	float rearRadius = 0.f;
+	float radius = 0.f;
+	CCamera camera;
+	Vec2i captureSize = Vec2i(0, 0);
+	Vec4 bounds[2]; // Left, top, right, bottom in normalized eye coordinates.
+	bool visible[2] = {};
+};
 
 enum VRRenderMode
 {
@@ -41,7 +57,8 @@ public:
 
 	bool ShouldIgnoreWindowSizeChanges() const { return m_ignoreWindowSizeChanges || SAFE_MENU_FUNC_RET(IsLoadingScreenActive()); }
 
-	bool ShouldRenderShadowMaps() const { return m_currentEye != 1; }
+	bool ShouldRenderShadowMaps() const { return m_currentEye <= 0; }
+	bool UsesScopeLens(CWeapon& weapon) const;
 
 	bool AreBinocularsActive() const { return m_binocularsActive; }
 	void GuiClickedUnfocussed() { m_gui.ClickedNoFocus(); }
@@ -58,8 +75,18 @@ private:
 	int64 m_lastPresentCallTime = 0;
 	int m_currentEye = -1;
 	float m_imguiScale = 1.f;
+	ScopeProjection m_scope;
+	int m_scopeLod = 0;
+	IStatObj* m_scopeModel = nullptr;
+	Vec3 m_scopeCenter = Vec3(ZERO);
+	bool m_scopeActive = false;
+	int m_savedSunShadowCache = -1; // No override outside the optical pass sequence.
+	void UpdateScopeShadows(bool active);
+	CWeapon* PrepareScope();
+	bool RenderScope(CWeapon& weapon, SystemRenderFunc renderFunc, ISystem* pSystem);
+	void RenderWorld(CCamera& camera, SystemRenderFunc renderFunc, ISystem* pSystem, bool drawHelpers);
 
-	void RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* pSystem);
+	ID3D10Texture2D* RenderSingleEye(int eye, SystemRenderFunc renderFunc, ISystem* pSystem, CCamera& eyeCam);
 	void DrawCrosshair();
 
 	void UpdateShaderParamsForReflexSight();
