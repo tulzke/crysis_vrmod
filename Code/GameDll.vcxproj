@@ -821,6 +821,7 @@
     <ClInclude Include="ItemSharedParams.h" />
     <ClInclude Include="ItemString.h" />
     <ClInclude Include="Lam.h" />
+    <ClInclude Include="LaserSight.h" />
     <ClInclude Include="LaptopUtil.h" />
     <ClInclude Include="LCD\ILCD.h" />
     <ClInclude Include="LCD\LCDWrapper.h" />

@@ -1091,6 +1091,9 @@
     <ClInclude Include="VehicleWeapon.h">
       <Filter>Item Files\Weapon Files\Weapons</Filter>
     </ClInclude>
+    <ClInclude Include="LaserSight.h">
+      <Filter>Item Files\Items</Filter>
+    </ClInclude>
     <ClInclude Include="Lam.h">
       <Filter>Item Files\Items</Filter>
     </ClInclude>

@@ -12,6 +12,7 @@ History:
 *************************************************************************/
 #include "StdAfx.h"
 #include "Lam.h"
+#include "LaserSight.h"
 #include "Actor.h"
 #include "Player.h"
 #include "ParticleParams.h"
@@ -25,7 +26,6 @@ History:
 
 #define  CAMERA_DISTANCE_SQR	100
 #define  LASER_UPDATE_TIME		0.1f
-#define  LASER_UPDATE_TIME_FP 0.15f
 
 uint CLam::s_lightCount = 0;		//Init light count
 VectorSet<CLam*> CLam::s_lasers;
@@ -511,14 +511,19 @@ void CLam::SetLaserGeometry(const char *name)
 //------------------------------------------------------------------------
 void CLam::CreateLaserDot(const char *name, eGeometrySlot slot)
 {
-	IParticleEffect * pEffect = gEnv->p3DEngine->FindParticleEffect(name);
-	
-	if(pEffect)
+	IParticleEffect* effect = gEnv->p3DEngine->FindParticleEffect(name);
+	IEntity* entity = m_pEntitySystem->GetEntity(m_pLaserEntityId);
+	if (!effect || !entity)
+		return;
+
+	m_dotEffectSlot = entity->LoadParticleEmitter(-1, effect);
+	if (slot == eIGS_FirstPerson && m_dotEffectSlot >= 0)
 	{
-		IEntity *pEntity = m_pEntitySystem->GetEntity(m_pLaserEntityId);
-		//assert(pEntity && "CLam::CreateLaserDot : Laser entity not found!!");
-		if(pEntity)
-			m_dotEffectSlot = pEntity->LoadParticleEmitter(-1,pEffect);
+		if (IParticleEmitter* emitter = entity->GetParticleEmitter(m_dotEffectSlot))
+		{
+			emitter->SetViewDistUnlimited();
+			emitter->Hide(true); // Wait for the first hit.
+		}
 	}
 }
 
@@ -823,103 +828,33 @@ void CLam::UpdateTPLaser(float frameTime, CItem* parent)
 //------------------------------------------------------------------
 void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 {
+	IEntity* dot = m_laserActivated && m_dotEffectSlot >= 0 ? m_pEntitySystem->GetEntity(m_pLaserEntityId) : nullptr;
+	if (!dot && !m_lightActivated)
+		return;
+
 	Vec3 lamPos, dir;
-	
 	if (m_laserActivated)
-		AdjustLaserFPDirection(parent,dir,lamPos);
+		AdjustLaserFPDirection(parent, dir, lamPos);
 	else
 	{
-		// Lam Light
-		lamPos = parent->GetSlotHelperPos(eIGS_FirstPerson,m_laserHelperFP.c_str(),true);
-		Quat   lamRot = Quat(parent->GetSlotHelperRotation(eIGS_FirstPerson,m_laserHelperFP.c_str(),true));
-		dir = lamRot.GetColumn1();
+		lamPos = parent->GetSlotHelperPos(eIGS_FirstPerson, m_laserHelperFP.c_str(), true);
+		dir = parent->GetSlotHelperRotation(eIGS_FirstPerson, m_laserHelperFP.c_str(), true).GetColumn1();
 	}
 
-	float  len = m_lamparams.laser_range[eIGS_FirstPerson];
+	ray_hit hit;
+	const float range = m_lamparams.laser_range[eIGS_FirstPerson];
+	const bool hasHit = range > 0.f && dir.NormalizeSafe() > 0.f && LaserSight::Trace(*parent, lamPos, dir * range, hit);
+	if (dot)
+		LaserSight::UpdateDot(*parent, *dot, m_dotEffectSlot, hasHit ? &hit : nullptr, dir);
 
-	dir.Normalize();
+	if (hasHit && g_pGameCVars->i_debug_projectiles != 0)
+		gEnv->pRenderer->GetIRenderAuxGeom()->DrawSphere(hit.pt, 0.2f, ColorB(255,0,0));
 
-	const float nearClipPlaneLimit = 10.0f;
-
-	Vec3 hitPos(0,0,0);
-	float laserLength = 0.0f;
-	float dotScale = 1.0f;
-	{
-		IPhysicalEntity* pSkipEntity = NULL;
-		if(parent->GetOwner())
-			pSkipEntity = parent->GetOwner()->GetPhysics();
-
-		const int objects = ent_all;
-		const int flags = (geom_colltype_ray << rwi_colltype_bit) | rwi_colltype_any | (10 & rwi_pierceability_mask) | (geom_colltype14 << rwi_colltype_bit);
-
-		ray_hit hit;	
-		if (gEnv->pPhysicalWorld->RayWorldIntersection(lamPos, dir*m_lamparams.laser_range[eIGS_FirstPerson], objects,
-			flags, &hit, 1, &pSkipEntity, pSkipEntity?1:0))
-		{
-
-			//Clamp distance below near clip plane limits, if not dot will be overdrawn during rasterization
-			if(hit.dist>nearClipPlaneLimit)
-			{
-				laserLength = nearClipPlaneLimit;
-				m_lastLaserHitPt = lamPos + (nearClipPlaneLimit*dir);
-			}
-			else
-			{
-				laserLength = hit.dist;
-				m_lastLaserHitPt = hit.pt;
-			}
-			m_lastLaserHitSolid = true;
-			if(parent->GetOwnerActor() && parent->GetOwnerActor()->GetActorParams())
-				dotScale *= max(0.3f,parent->GetOwnerActor()->GetActorParams()->viewFoVScale);
-
-		}
-		else
-		{
-			m_lastLaserHitSolid = false;
-			m_lastLaserHitPt = lamPos - (dir*3.0f);
-			laserLength = 3.0f;
-		}
-		hitPos = m_lastLaserHitPt;
-		if(g_pGameCVars->i_debug_projectiles!=0)
-		 gEnv->pRenderer->GetIRenderAuxGeom()->DrawSphere(hitPos, 0.2f, ColorB(255,0,0));
-	}
-
-	if (m_laserActivated && m_dotEffectSlot >= 0)
-	{
-		Matrix34 worldMatrix = GetEntity()->GetWorldTM();
-
-		if(laserLength<=0.7f)
-			hitPos = lamPos+(0.7f*dir);
-
-		CPlayer* pPlayer = static_cast<CPlayer*>(parent->GetOwnerActor());
-		SPlayerStats* pStats = pPlayer?static_cast<SPlayerStats*>(pPlayer->GetActorStats()):NULL;
-		if(pStats && pStats->bLookingAtFriendlyAI)
-		{
-			hitPos = lamPos+(2.0f*dir);
-			laserLength = 2.0f;
-		}
-
-		if(laserLength<=2.0f)
-			dotScale *= min(1.0f,(0.35f + ((laserLength-0.7f)*0.5f)));
-
-		IEntity* pDotEntity = m_pEntitySystem->GetEntity(m_pLaserEntityId);
-		if(pDotEntity)
-		{
-			Matrix34 finalMatrix = Matrix34::CreateTranslationMat(hitPos-(0.2f*dir));
-			pDotEntity->SetWorldTM(finalMatrix);
-			Matrix34 localScale = Matrix34::CreateIdentity();
-			localScale.SetScale(Vec3(dotScale,dotScale,dotScale));
-			pDotEntity->SetSlotLocalTM(m_dotEffectSlot,localScale);
-		}
-	}
-
-	if (m_laserActivated || m_lightActivated)
-	{
-		float laserAIRange = m_laserActivated ? laserLength : 0.0f;
-		float lightAIRange = m_lightActivated ? min(laserLength, m_lamparams.light_range[eIGS_FirstPerson] * 1.5f) : 0.0f;
-		UpdateAILightAndLaser(lamPos, dir, lightAIRange, m_lamparams.light_fov[eIGS_FirstPerson], laserAIRange);
-	}
-
+	// Keep the legacy flashlight stimulus independent of the visible dot.
+	const float lightDistance = hasHit ? min(hit.dist, 10.f) : 3.f;
+	const float lightAIRange = m_lightActivated ? min(lightDistance, m_lamparams.light_range[eIGS_FirstPerson] * 1.5f) : 0.f;
+	const float laserAIRange = m_laserActivated && hasHit ? hit.dist : 0.f;
+	UpdateAILightAndLaser(lamPos, dir, lightAIRange, m_lamparams.light_fov[eIGS_FirstPerson], laserAIRange);
 }
 
 //------------------------------------------------------------------
@@ -929,7 +864,7 @@ void CLam::AdjustLaserFPDirection(CItem* parent, Vec3 &dir, Vec3 &pos)
 	{
 		if (CWeapon* weapon = static_cast<CWeapon*>(parent->GetIWeapon()))
 		{
-			weapon->GetFiringOriginAndDirection(pos, dir);
+			weapon->GetMuzzleOriginAndDirection(pos, dir);
 			return;
 		}
 	}

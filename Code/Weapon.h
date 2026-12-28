@@ -768,6 +768,7 @@ public:
 
 	Vec3 GetLocalOffHandGrabPosition() const { return m_localOffHandGrabPosition; }
 
+	void GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction);
 	virtual void GetFiringOriginAndDirection(Vec3& origin, Vec3& direction);
 
 	float GetTwoHandYawOffset() const { return m_twoHandYawOffset; }

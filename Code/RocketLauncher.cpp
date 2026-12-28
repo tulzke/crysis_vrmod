@@ -15,11 +15,10 @@ History:
 #include "RocketLauncher.h"
 
 #include "Actor.h"
-#include "GameCVars.h"
+#include "LaserSight.h"
 #include "HUD/HUD.h"
 #include "HUD/HUDCrosshair.h"
 #include "GameRules.h"
-#include "VR/VRRenderer.h"
 
 #define RL_LASER_RANGE 150.0f
 #define RL_LASER_TP_RANGE 8.0f
@@ -262,6 +261,8 @@ void CRocketLauncher::ActivateLaserDot(bool activate, bool fp)
 					pEmitter->SetRndFlags(pEmitter->GetRndFlags()|ERF_RENDER_ALWAYS);
 					pEmitter->SetViewDistUnlimited();
 					pEmitter->SetLodRatio(10000);
+					if (fp)
+						pEmitter->Hide(true); // Wait for the first hit.
 				}
 			}
 		}
@@ -358,98 +359,14 @@ bool CRocketLauncher::CanPickUp(EntityId userId) const
 //=========================================
 void CRocketLauncher::UpdateDotEffect(float frameTime)
 {
+	if (m_dotEffectSlot < 0)
+		return;
 
-	Vec3 laserPos, dir;
-
-	laserPos = GetSlotHelperPos(eIGS_FirstPerson,"scope",true);
-	Quat   rot = Quat(GetSlotHelperRotation(eIGS_FirstPerson,"weapon_term",true));
-	dir =  rot.GetColumn0();
-
-	dir.Normalize();
-
-	CActor *pActor = GetOwnerActor();
-	IMovementController * pMC = pActor ? pActor->GetMovementController() : NULL;
-	if (pMC && false)
-	{ 
-		SMovementState info;
-		pMC->GetMovementState(info);
-
-		if(dir.Dot(info.fireDirection)>0.985f)
-		{
-			const CCamera& camera = gVRRenderer->GetCurrentViewCamera();
-			laserPos = camera.GetPosition();
-			dir = camera.GetMatrix().GetColumn1();
-			dir.Normalize();
-		}		
-	}
-
-	float  len = RL_LASER_RANGE;
-
-	const float nearClipPlaneLimit = 10.0f;
-
-	Vec3 hitPos(0,0,0);
-	float laserLength = 0.0f;
-	float dotScale=1.0f;
-	{
-		IPhysicalEntity* pSkipEntity = NULL;
-		if(GetOwner())
-			pSkipEntity = GetOwner()->GetPhysics();
-
-		const int objects = ent_all;
-		const int flags = (geom_colltype_ray << rwi_colltype_bit) | rwi_colltype_any | (10 & rwi_pierceability_mask) | (geom_colltype14 << rwi_colltype_bit);
-
-		ray_hit hit;	
-		if (gEnv->pPhysicalWorld->RayWorldIntersection(laserPos, dir*RL_LASER_RANGE, objects,
-			flags, &hit, 1, &pSkipEntity, pSkipEntity?1:0))
-		{
-			//Clamp distance below near clip plane limits, if not dot will be overdrawn during rasterization
-			if(hit.dist>nearClipPlaneLimit)
-			{
-				laserLength = nearClipPlaneLimit;
-				hitPos = laserPos + (nearClipPlaneLimit*dir);
-			}
-			else
-			{
-				laserLength = hit.dist;
-				hitPos = hit.pt;
-			}
-			if(GetOwnerActor() && GetOwnerActor()->GetActorParams())
-				dotScale *= GetOwnerActor()->GetActorParams()->viewFoVScale;
-		}
-		else
-		{
-			hitPos = laserPos - (3.0f*dir);
-			laserLength = 3.0f;
-		}
-	}
-
-	if (m_dotEffectSlot>=0)
-	{
-		//Force it always to be active
-		//if(IParticleEmitter* pEmitter = GetEntity()->GetParticleEmitter(m_dotEffectSlot))
-			//pEmitter->Hide(false);
-
-		Matrix34 worldMatrix = GetEntity()->GetWorldTM();
-		if(laserLength<=0.7f)
-			hitPos = laserPos+(0.7f*dir);
-
-		CPlayer* pPlayer = static_cast<CPlayer*>(GetOwnerActor());
-		SPlayerStats* pStats = pPlayer?static_cast<SPlayerStats*>(pPlayer->GetActorStats()):NULL;
-		if(pStats && pStats->bLookingAtFriendlyAI)
-		{
-			hitPos = laserPos+(2.0f*dir);
-			laserLength = 2.0f;
-		}
-
-		if(laserLength<=2.0f)
-			dotScale *= min(1.0f,(0.35f + ((laserLength-0.7f)*0.5f)));
-
-		Matrix34 localMatrix = worldMatrix.GetInverted()*Matrix34::CreateTranslationMat(hitPos-(0.2f*dir));
-		localMatrix.Scale(Vec3(dotScale,dotScale,dotScale));
-		GetEntity()->SetSlotLocalTM(m_dotEffectSlot, localMatrix);
-	}
-
-
+	Vec3 origin, dir;
+	GetMuzzleOriginAndDirection(origin, dir);
+	ray_hit hit;
+	const bool hasHit = dir.NormalizeSafe() > 0.f && LaserSight::Trace(*this, origin, dir * RL_LASER_RANGE, hit);
+	LaserSight::UpdateDot(*this, *GetEntity(), m_dotEffectSlot, hasHit ? &hit : nullptr, dir);
 }
 
 //----------------------------------------------------

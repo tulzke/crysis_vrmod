@@ -4025,10 +4025,15 @@ QuatT CWeapon::CalcHandFromControllerInWeapon(int side)
 	return target;
 }
 
-void CWeapon::GetFiringOriginAndDirection(Vec3& origin, Vec3& direction)
+void CWeapon::GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction)
 {
 	origin = GetSlotHelperPos(CItem::eIGS_FirstPerson, "weapon_term", true);
 	direction = GetEntity()->GetWorldTM().GetColumn1();
+}
+
+void CWeapon::GetFiringOriginAndDirection(Vec3& origin, Vec3& direction)
+{
+	GetMuzzleOriginAndDirection(origin, direction);
 	origin += 0.5f * direction; // avoid collisions with the weapon itself
 }
 
