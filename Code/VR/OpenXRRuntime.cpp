@@ -455,6 +455,23 @@ void OpenXRRuntime::GetFov(int eye, float& tanl, float& tanr, float& tant, float
 	tanb = tanf(m_renderViews[eye].fov.angleDown);
 }
 
+float OpenXRRuntime::GetSymmetricVerticalFov() const
+{
+	if (!m_sessionActive || !m_posesValid)
+		return 0.f;
+
+	// Match ModifyViewCamera before zoom and cropping. Both eyes share the distance CVars.
+	float halfFov = 0.f;
+	for (const XrView& view : m_renderViews)
+	{
+		const XrFovf& fov = view.fov;
+		if (!(fov.angleDown < fov.angleUp && fov.angleDown > -gf_PI * 0.5f && fov.angleUp < gf_PI * 0.5f))
+			return 0.f;
+		halfFov = max(halfFov, max(fabsf(fov.angleUp), fabsf(fov.angleDown)));
+	}
+	return 2.f * halfFov;
+}
+
 Vec2i OpenXRRuntime::GetRecommendedRenderSize() const
 {
 	uint32_t viewCount = 0;

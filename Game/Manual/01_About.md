@@ -15,6 +15,8 @@ This work is not endorsed by or affiliated with Crytek or Electronic Arts.  Trad
 
 ## Notes about performance
 
+In **VR Settings > Miscellaneous**, **View distance** starts at 100%. The mod compensates for the headset's field of view to match the draw distances of your current Object Quality setting. Increase it up to 200% to reduce pop-in at the cost of rendering more objects. Close VR Settings to apply the change.
+
 This mod is unfortunately very CPU-bottlenecked, and there is little I can do about it. Expect that you will encounter reprojection even with a very powerful CPU.
 
 Furthermore, whenever the game switches framerates, you may experience movement to become unsmooth. Therefore, you may want to enable forced reprojection at 45 or 60 fps to get an overall smoother experience while playing.

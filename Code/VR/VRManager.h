@@ -167,6 +167,17 @@ private:
 	ComPtr<ID3D11Texture2D> m_hudTexture11;
 	bool m_acquiredRenderSyncs = false;
 
+	struct ViewDistanceRatio
+	{
+		ICVar* cvar = nullptr;
+		float base = 0.f;
+		float applied = 0.f;
+	};
+	ViewDistanceRatio m_viewDistanceRatios[3];
+	float m_viewDistanceFov = 0.f;
+	int m_viewDistancePercent = 0;
+	void UpdateViewDistance();
+
 	void UpdateSmoothedPlayerHeight();
 
 	float m_prevViewYaw = 0;

@@ -469,7 +469,7 @@ struct SCVars
 	float vr_melee_trigger_velocity;
 	float vr_bhaptics_strength;
 
-	int vr_increase_view_dist;
+	int vr_view_distance_percent;
 	int vr_enable_frustum_tweaks;
 
 	int vr_controller_smoothing;

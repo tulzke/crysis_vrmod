@@ -84,6 +84,10 @@ bool VRManager::Init()
 	hooks::InstallVirtualFunctionHook("SmartObjectEvent", gEnv->pAISystem, &IAISystem::SmartObjectEvent, &AI_SmartObjectEvent_Hook);
 	hooks::InstallVirtualFunctionHook("SetPostEffectParamFloat", gEnv->p3DEngine, &I3DEngine::SetPostEffectParam, &I3DEngine_SetPostEffectParam_Hook);
 
+	m_viewDistanceRatios[0].cvar = gEnv->pConsole->GetCVar("e_view_dist_ratio");
+	m_viewDistanceRatios[1].cvar = gEnv->pConsole->GetCVar("e_view_dist_ratio_detail");
+	m_viewDistanceRatios[2].cvar = gEnv->pConsole->GetCVar("e_view_dist_ratio_vegetation");
+
 	m_initialized = true;
 	return true;
 }
@@ -91,6 +95,15 @@ bool VRManager::Init()
 void VRManager::Shutdown()
 {
 	CryLogAlways("Shutting down VRManager...");
+	for (auto& ratio : m_viewDistanceRatios)
+	{
+		if (ratio.cvar && ratio.applied != ratio.base && ratio.cvar->GetFVal() == ratio.applied)
+			ratio.cvar->Set(ratio.base);
+		ratio = ViewDistanceRatio{};
+	}
+	m_viewDistanceFov = 0.f;
+	m_viewDistancePercent = 0;
+
 	m_grenadeGripCharacter = nullptr;
 	for (EntityId id : {m_reloadMagazineModel, m_reloadPouchModel, m_droppedReloadMagazine})
 		if (id && gEnv && gEnv->pEntitySystem)
@@ -976,8 +989,53 @@ EStance VRManager::GetPhysicalStance() const
 	return STANCE_STAND;
 }
 
+void VRManager::UpdateViewDistance()
+{
+	const float fov = gXR->GetSymmetricVerticalFov();
+	if (fov <= 0.f)
+		return;
+
+	// Changing a ratio rebuilds visibility data. Ignore small fluctuations in headset FOV.
+	const int percent = clamp_tpl(g_pGameCVars->vr_view_distance_percent, 100, 200);
+	const bool changed = percent != m_viewDistancePercent || fabsf(fov - m_viewDistanceFov) > DEG2RAD(0.1f);
+	if (changed)
+	{
+		m_viewDistanceFov = fov;
+		m_viewDistancePercent = percent;
+	}
+
+	// CryEngine 2 multiplies distance by this zoom factor before testing visibility.
+	const float zoom = 0.001f + 0.999f * (RAD2DEG(m_viewDistanceFov) / 60.f);
+	const float scale = zoom * (percent / 100.f);
+	bool updated = false;
+	for (auto& ratio : m_viewDistanceRatios)
+	{
+		if (!ratio.cvar)
+			continue;
+
+		// A graphics preset or console edit can replace any subset of the three base values.
+		const float current = ratio.cvar->GetFVal();
+		if (current != ratio.applied)
+			ratio.base = current;
+		else if (!changed)
+			continue;
+
+		const float target = ratio.base * scale;
+		if (target != current)
+			ratio.cvar->Set(target);
+		ratio.applied = ratio.cvar->GetFVal();
+		updated = true;
+	}
+
+	if (updated)
+		CryLogAlways("[VR] View distance at %.1f deg vertical FOV, %d%%: objects %.1f, detail %.1f, vegetation %.1f",
+			RAD2DEG(m_viewDistanceFov), percent, m_viewDistanceRatios[0].applied,
+			m_viewDistanceRatios[1].applied, m_viewDistanceRatios[2].applied);
+}
+
 void VRManager::Update()
 {
+	UpdateViewDistance();
 	UpdateOffHandRayQuery();
 
 	gXR->SetHudVisibility(true);

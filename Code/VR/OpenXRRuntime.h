@@ -22,6 +22,7 @@ public:
 	Matrix34 GetRenderEyeTransform(int eye) const;
 	Matrix44 GetHmdTransform() const;
 	void GetFov(int eye, float& tanl, float& tanr, float& tant, float& tanb) const;
+	float GetSymmetricVerticalFov() const;
 	Vec2i GetRecommendedRenderSize() const;
 
 	void SubmitEyes(ID3D11Texture2D* leftEyeTex, const RectF& leftArea, ID3D11Texture2D* rightEyeTex, const RectF& rightArea);

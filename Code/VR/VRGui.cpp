@@ -320,10 +320,10 @@ void VRGui::DrawSettingsMenu()
 		ImGui::Checkbox("Hide ingame HUD", &hideHud);
 		g_pGameCVars->vr_hide_hud = hideHud;
 
-		bool increaseViewDist = g_pGameCVars->vr_increase_view_dist;
-		ImGui::Checkbox("Increase view distance", &increaseViewDist);
-		ImGui::SetItemTooltip("Reduces pop-in of objects, but may decrease performance. Requires restart to take effect");
-		g_pGameCVars->vr_increase_view_dist = increaseViewDist;
+		if (!m_viewDistancePercent)
+			m_viewDistancePercent = clamp_tpl(g_pGameCVars->vr_view_distance_percent, 100, 200);
+		ImGui::SliderInt("View distance", &m_viewDistancePercent, 100, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("100%% compensates for headset FOV at your current object quality. Higher values reduce pop-in at a performance cost. Applies when you close VR Settings.");
 
 		bool frustumTweaks = g_pGameCVars->vr_enable_frustum_tweaks;
 		ImGui::Checkbox("Optimized frustum culling", &frustumTweaks);
@@ -416,7 +416,12 @@ void VRGui::CloseSettingsMenu()
 	{
 		// make sure any changes we made get saved to the game.cfg file
 		if (m_vrResolutionScale != 0.f)
-            g_pGameCVars->vr_resolution_scale = m_vrResolutionScale;
+			g_pGameCVars->vr_resolution_scale = m_vrResolutionScale;
+		if (m_viewDistancePercent)
+		{
+			g_pGameCVars->vr_view_distance_percent = m_viewDistancePercent;
+			m_viewDistancePercent = 0;
+		}
 		g_pGame->GetOptions()->WriteGameCfg();
 		m_settingsMenuOpen = false;
 	}

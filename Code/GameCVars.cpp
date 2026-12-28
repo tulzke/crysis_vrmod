@@ -903,7 +903,7 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_hide_hud", &vr_hide_hud, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Hide the ingame HUD");
 	pConsole->Register("vr_melee_trigger_velocity", &vr_melee_trigger_velocity, 2.5f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "The controller velocity threshold to trigger a melee attack");
 	pConsole->Register("vr_bhaptics_strength", &vr_bhaptics_strength, 1.0f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "The strength of bHaptics effect vibrations");
-	pConsole->Register("vr_increase_view_dist", &vr_increase_view_dist, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, increase view distance");
+	pConsole->Register("vr_view_distance_percent", &vr_view_distance_percent, 100, VF_RESTRICTEDMODE|VF_DUMPTODISK, "View distance relative to the selected object quality after headset FOV compensation (100-200 percent)");
 	pConsole->Register("vr_enable_frustum_tweaks", &vr_enable_frustum_tweaks, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, sets up asymmetric frustum culling for VR");
 	pConsole->Register("vr_controller_smoothing", &vr_controller_smoothing, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Enable controller smoothing");
 	pConsole->Register("vr_controller_smoothing_speed", &vr_controller_smoothing_speed, 50, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controller smoothing speed");
@@ -931,6 +931,7 @@ void SCVars::ReleaseVRCVars(IConsole* pConsole)
 	pConsole->UnregisterVariable("vr_yaw_deadzone_angle", true);
 	pConsole->UnregisterVariable("vr_shadow_optimization", true);
 	pConsole->UnregisterVariable("vr_resolution_scale", true);
+	pConsole->UnregisterVariable("vr_view_distance_percent", true);
 	pConsole->UnregisterVariable("vr_enable_motion_controllers", true);
 	pConsole->UnregisterVariable("vr_controller_yaw_deadzone", true);
 	pConsole->UnregisterVariable("vr_controller_stick_action_threshold", true);
