@@ -2014,6 +2014,9 @@
     </CustomBuild>
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\WeaponMenu.ps.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
     <FxCompile Include="Shaders\Scope.ps.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

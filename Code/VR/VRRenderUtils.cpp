@@ -7,6 +7,7 @@
 #include "Shaders/generated/ShaderDrawTexturePS.h"
 #include "Shaders/generated/ShaderFullScreenTriVS.h"
 #include "Shaders/generated/ShaderScopePS.h"
+#include "Shaders/generated/ShaderWeaponMenuPS.h"
 
 namespace
 {
@@ -88,6 +89,9 @@ void VRRenderUtils::Init(ID3D10Device* device)
 	buffer.ByteWidth = sizeof(ScopeConstants);
 	buffer.BindFlags = D3D10_BIND_CONSTANT_BUFFER;
 	CHECK_D3D10(m_device->CreateBuffer(&buffer, nullptr, m_scopeConstants.ReleaseAndGetAddressOf()));
+	CHECK_D3D10(m_device->CreatePixelShader(g_ShaderWeaponMenuPS, sizeof(g_ShaderWeaponMenuPS), m_weaponMenuShader.ReleaseAndGetAddressOf()));
+	buffer.ByteWidth = sizeof(WeaponHandMask);
+	CHECK_D3D10(m_device->CreateBuffer(&buffer, nullptr, m_weaponHandConstants.ReleaseAndGetAddressOf()));
 
 	D3D10_SAMPLER_DESC sd;
 	sd.Filter = D3D10_FILTER_MIN_MAG_MIP_POINT;
@@ -135,10 +139,6 @@ void VRRenderUtils::Init(ID3D10Device* device)
 	dsd.DepthEnable = FALSE;
 	dsd.StencilEnable = FALSE;
 	CHECK_D3D10(m_device->CreateDepthStencilState(&dsd, m_disableDepth.ReleaseAndGetAddressOf()));
-	dsd.DepthEnable = TRUE;
-	dsd.DepthFunc = D3D10_COMPARISON_LESS_EQUAL;
-	dsd.DepthWriteMask = D3D10_DEPTH_WRITE_MASK_ZERO;
-	CHECK_D3D10(m_device->CreateDepthStencilState(&dsd, m_readOnlyDepth.ReleaseAndGetAddressOf()));
 }
 
 void VRRenderUtils::Shutdown()
@@ -149,9 +149,8 @@ void VRRenderUtils::Shutdown()
 	m_scopeShader.Reset();
 	m_scopeSampler.Reset();
 	m_disableDepth.Reset();
-	m_readOnlyDepth.Reset();
-	m_weaponDepthView.Reset();
-	m_weaponDepth.Reset();
+	m_weaponHandConstants.Reset();
+	m_weaponMenuShader.Reset();
 	m_srcAlphaBlend.Reset();
 	m_NoBlend.Reset();
 	m_rasterizerState.Reset();
@@ -161,43 +160,13 @@ void VRRenderUtils::Shutdown()
 	m_device.Reset();
 }
 
-ID3D10DepthStencilView* VRRenderUtils::CaptureWeaponDepth(ID3D10DepthStencilView* source, UINT width, UINT height)
+void VRRenderUtils::BindWeaponHand(const WeaponHandMask& hand)
 {
-	if (!source || !m_device)
-		return nullptr;
-	ComPtr<ID3D10Resource> resource;
-	source->GetResource(resource.GetAddressOf());
-	ComPtr<ID3D10Texture2D> texture;
-	if (FAILED(resource.As(&texture)))
-		return nullptr;
-	D3D10_TEXTURE2D_DESC src, dst = {};
-	texture->GetDesc(&src);
-	if (src.Width != width || src.Height != height || src.MipLevels != 1 || src.ArraySize != 1)
-		return nullptr;
-	D3D10_DEPTH_STENCIL_VIEW_DESC view, previous = {};
-	source->GetDesc(&view);
-	if (m_weaponDepthView)
-	{
-		m_weaponDepthView->GetDesc(&previous);
-		m_weaponDepth->GetDesc(&dst);
-	}
-	if (dst.Width != width || dst.Height != height || src.Format != dst.Format || view.Format != previous.Format
-		|| src.SampleDesc.Count != dst.SampleDesc.Count || src.SampleDesc.Quality != dst.SampleDesc.Quality)
-	{
-		m_weaponDepthView.Reset();
-		src.BindFlags = D3D10_BIND_DEPTH_STENCIL;
-		src.MiscFlags = 0;
-		CHECK_D3D10(m_device->CreateTexture2D(&src, nullptr, m_weaponDepth.ReleaseAndGetAddressOf()));
-		if (!m_weaponDepth)
-			return nullptr;
-		CHECK_D3D10(m_device->CreateDepthStencilView(m_weaponDepth.Get(), &view, m_weaponDepthView.GetAddressOf()));
-		if (!m_weaponDepthView)
-			return nullptr;
-	}
-	// Keep the values, not just a reference to the engine's reusable depth buffer.
-	// Both eyes can share the copy because each eye consumes it before the next pass.
-	m_device->CopyResource(m_weaponDepth.Get(), texture.Get());
-	return m_weaponDepthView.Get();
+	if (!m_weaponMenuShader || !m_weaponHandConstants)
+		return;
+	m_device->UpdateSubresource(m_weaponHandConstants.Get(), 0, nullptr, &hand, 0, 0);
+	m_device->PSSetConstantBuffers(0, 1, m_weaponHandConstants.GetAddressOf());
+	m_device->PSSetShader(m_weaponMenuShader.Get());
 }
 
 bool VRRenderUtils::CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size)

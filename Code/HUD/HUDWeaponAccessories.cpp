@@ -77,6 +77,14 @@ namespace
 
 			attachments.clear();
 			weapon.GetAttachmentsAtHelper(helper.name, attachments);
+			// A picked-up weapon may already carry an accessory which has no
+			// separate inventory entry. Keep it selectable and removable.
+			if (const char* current = weapon.CurrentAttachment(helper.name))
+			{
+				const auto installed = [current](const string& id) { return !stricmp(id.c_str(), current); };
+				if (*current && std::none_of(attachments.begin(), attachments.end(), installed))
+					attachments.push_back(current);
+			}
 			if (attachments.empty())
 				continue;
 

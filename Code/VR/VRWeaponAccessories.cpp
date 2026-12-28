@@ -10,6 +10,7 @@
 #include "VRRenderer.h"
 #include "VRRenderUtils.h"
 #include "Weapon.h"
+#include <fstream>
 #include <imgui.h>
 #include <backends/imgui_impl_dx10.h>
 
@@ -34,6 +35,8 @@ namespace
 		const string& name = slot.name;
 		if (name == "attachment_top")
 			return Vec3(0, 0, 0.085f);
+		if (name == "attachment_bottom_02" || name == "attachment_bottom_LAM")
+			return Vec3(hand ? 0.045f : -0.045f, 0, -0.06f);
 		if (name == "magazine" || name == "attachment_bottom" || name == "shell_grenade")
 			return Vec3(0, 0, -0.07f);
 		for (const auto& option : slot.options)
@@ -64,6 +67,49 @@ namespace
 	// the original vocabulary without replacing any entries in the global HUD.
 	// Some item IDs differ in case from the label (LAMRifleFlashLight).
 	using LabelTable = std::map<string, string, stl::less_stricmp<string>>;
+
+	// CryPak can refuse a second OpenArchive on the mounted language pack.
+	// Retail packs store this XML verbatim. Read only that entry from the
+	// classic ZIP directory, without extracting files or changing the mount.
+	bool ReadStoredMessages(const char* language, std::vector<char>& xml)
+	{
+		constexpr char entry[] = "Languages/game_text_messages.xml";
+		if (!*language || strspn(language, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != strlen(language))
+			return false;
+		std::ifstream pak(std::string("Game/Localized/") + language + ".pak", std::ios::binary);
+		char end[22];
+		if (!pak.seekg(-22, std::ios::end).read(end, sizeof(end)) || memcmp(end, "PK\x05\x06", 4))
+			return false;
+		// ZIP integers are little-endian and may be unaligned.
+		const auto u16 = [](const char* p) { uint16 v; memcpy(&v, p, sizeof(v)); return v; };
+		const auto u32 = [](const char* p) { uint32 v; memcpy(&v, p, sizeof(v)); return v; };
+		const uint32 bytes = u32(end + 12);
+		if (!bytes || bytes > 16 * 1024 * 1024)
+			return false;
+		std::vector<char> directory(bytes);
+		if (!pak.seekg(u32(end + 16)).read(directory.data(), bytes))
+			return false;
+		for (size_t pos = 0; pos + 46 <= bytes; )
+		{
+			const char* header = directory.data() + pos;
+			if (memcmp(header, "PK\x01\x02", 4))
+				return false;
+			const uint16 nameSize = u16(header + 28);
+			pos += 46 + nameSize + u16(header + 30) + u16(header + 32);
+			if (pos > bytes || nameSize != sizeof(entry) - 1 || strnicmp(header + 46, entry, nameSize))
+				continue;
+			const uint32 size = u32(header + 24);
+			if (!size || size > 8 * 1024 * 1024 || u16(header + 10) != 0 || size != u32(header + 20))
+				return false;
+			char local[30];
+			if (!pak.seekg(u32(header + 42)).read(local, sizeof(local)) || memcmp(local, "PK\x03\x04", 4))
+				return false;
+			pak.seekg(u16(local + 26) + u16(local + 28), std::ios::cur);
+			xml.assign(size + 1, 0);
+			return !!pak.read(xml.data(), size);
+		}
+		return false;
+	}
 
 	bool ReadGameMessages(const char* language, std::vector<char>& xml)
 	{
@@ -109,7 +155,7 @@ namespace
 	void LoadGameLabels(const char* language, LabelTable& labels)
 	{
 		std::vector<char> xml;
-		if (!ReadGameMessages(language, xml))
+		if (!ReadGameMessages(language, xml) && !ReadStoredMessages(language, xml))
 		{
 			CryLogAlways("[VR accessories] failed to read game_text_messages.xml from %s.pak", language);
 			return;
@@ -221,8 +267,10 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 	menu.weapon = weapon.GetEntityId();
 	menu.model = model->GetEntityId();
 	menu.pointer = 1 - hand;
+	GetPointingHandJoints(menu.pointer, menu.fingers);
 	if (weapon.IsDualWieldMaster())
 		menu.hidden = menu.model == menu.weapon ? weapon.GetDualWieldSlaveId() : menu.weapon;
+	string layout;
 	for (const auto& slot : slots)
 	{
 		AccessoryControl control;
@@ -230,10 +278,20 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 		control.bone = slot.bone;
 		control.rowDirection = RowDirection(slot.name);
 		control.offset = ControlOffset(slot, menu.pointer);
+		layout += " ";
+		layout += slot.name;
+		layout += "[";
 		for (const auto& option : slot.options)
+		{
 			control.options.push_back({option.id, AccessoryLabel(option)});
+			if (control.options.size() > 1)
+				layout += ",";
+			layout += option.id;
+		}
+		layout += "]";
 		menu.controls.push_back(std::move(control));
 	}
+	CryLogAlways("[VR accessories] %s slots:%s", weapon.GetEntity()->GetClass()->GetName(), layout.c_str());
 	if (menu.hidden)
 		if (CWeapon* hidden = player->GetWeapon(menu.hidden))
 			hidden->OnVREquipmentChanged();
@@ -283,8 +341,8 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 	menu.right = head.GetColumn0();
 	menu.up = head.GetColumn2();
 	const Matrix34 world = model->GetEntity()->GetWorldTM();
-	const QuatT wrist = model->CalcHandFromControllerInWeapon(menu.pointer);
-	const Vec3 tip = world.TransformPoint(wrist * GetPointingFingertip(menu.pointer));
+	menu.wrist = world * Matrix34(model->CalcHandFromControllerInWeapon(menu.pointer));
+	const Vec3 tip = menu.wrist.TransformPoint(menu.fingers[1][3]);
 	menu.visible = true;
 
 	const int previous = menu.expanded;
@@ -299,7 +357,7 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 		const char* current = weapon->CurrentAttachment(control.name.c_str());
 		control.selected = 0;
 		for (int j = 0; current && j < (int)control.options.size(); ++j)
-			if (control.options[j].id == current)
+			if (!stricmp(control.options[j].id.c_str(), current))
 				control.selected = j;
 
 		const Vec3 delta = tip - center;
@@ -345,39 +403,9 @@ namespace
 		return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha);
 	}
 
-	struct RowDepth
+	void BindRowHand(const ImDrawList*, const ImDrawCmd* cmd)
 	{
-		ID3D10Device* device;
-		D3D10_VIEWPORT viewport;
-	};
-
-	void SetRowDepth(const ImDrawList*, const ImDrawCmd* cmd)
-	{
-		const auto& row = *static_cast<const RowDepth*>(cmd->UserCallbackData);
-		row.device->OMSetDepthStencilState(gVRRenderUtils->ReadOnlyDepth(), 0);
-		row.device->RSSetViewports(1, &row.viewport);
-	}
-
-	float ProjectDepth(float distance, float nearPlane, float farPlane, float range)
-	{
-		return range * (farPlane / (farPlane - nearPlane)) * (1.f - nearPlane / distance);
-	}
-
-	bool CompatibleTargets(ID3D10View* color, ID3D10View* depth)
-	{
-		D3D10_TEXTURE2D_DESC desc[2] = {};
-		for (int i = 0; i < 2; ++i)
-		{
-			ComPtr<ID3D10Resource> resource;
-			(i ? depth : color)->GetResource(resource.GetAddressOf());
-			ComPtr<ID3D10Texture2D> texture;
-			if (FAILED(resource.As(&texture)))
-				return false;
-			texture->GetDesc(&desc[i]);
-		}
-		return desc[0].Width == desc[1].Width && desc[0].Height == desc[1].Height
-			&& desc[0].SampleDesc.Count == desc[1].SampleDesc.Count
-			&& desc[0].SampleDesc.Quality == desc[1].SampleDesc.Quality;
+		gVRRenderUtils->BindWeaponHand(*static_cast<const WeaponHandMask*>(cmd->UserCallbackData));
 	}
 
 	void DrawLabel(ImDrawList& draw, ImFont& font, const char* text, ImVec2 center, float width, float height)
@@ -412,24 +440,15 @@ namespace
 	}
 }
 
-void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
-	ID3D10DepthStencilView* depth, float depthRange) const
+void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
 {
 	const auto& menu = m_weaponMenu;
-	if (!menu.visible || !font || !m_device || !gVRRenderUtils->ReadOnlyDepth())
+	if (!menu.visible || !font || !m_device)
 		return;
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* model = player ? player->GetWeapon(menu.model) : nullptr;
 	if (!model)
 		return;
-
-	// Only the snapshot belongs to this eye's first-person pass. The current
-	// scene buffer may contain unrelated depths after full-screen effects.
-	ComPtr<ID3D10RenderTargetView> target;
-	m_device->OMGetRenderTargets(1, target.GetAddressOf(), nullptr);
-	if (!target)
-		return;
-	const bool useDepth = depth && CompatibleTargets(target.Get(), depth);
 
 	// Use a stand-alone draw list. Do not start a second interactive ImGui frame
 	// or consume any input. The backend restores the viewport and depth state.
@@ -447,15 +466,20 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	{
 		return ImVec2(0.5f * width + focal * p.x / p.y, 0.5f * height - focal * p.z / p.y);
 	};
+	// Both eye passes use the same tracked wrist and finger pose as TouchRow.
+	// Each row gets its own finite ray length, including text and highlights.
+	WeaponHandMask mask;
+	mask.projection = Vec4(0.5f * width, 0.5f * height, 1.f / focal, 0.f);
+	const Matrix34 wrist = view * menu.wrist;
+	mask.wrist = Vec4(wrist.GetTranslation(), 0.027f);
+	constexpr float radii[] = {0.018f, 0.012f, 0.0105f, 0.009f};
+	for (int finger = 0; finger < 5; ++finger)
+		for (int i = 0; i < 4; ++i)
+			mask.fingers[finger][i] = Vec4(wrist.TransformPoint(menu.fingers[finger][i]), radii[i]);
 	auto setDepth = [&](float distance)
 	{
-		// Each row faces the eye. A constant viewport depth puts the entire
-		// row, including its glyphs and highlights, on the same physical plane.
-		if (!useDepth)
-			return;
-		const float z = ProjectDepth(distance, nearPlane, DRAW_NEAREST_MAX, depthRange);
-		RowDepth state{m_device.Get(), {0, 0, width, height, z, z}};
-		draw.AddCallback(SetRowDepth, &state, sizeof(state));
+		mask.projection.w = distance;
+		draw.AddCallback(BindRowHand, &mask, sizeof(mask));
 	};
 
 	const int line = g_pGameCVars->hud_colorLine;
@@ -548,20 +572,7 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font,
 	data.AddDrawList(&draw);
 	data.Valid = true;
 
-	static unsigned loggedDepthModes = 0;
-	const unsigned depthMode = useDepth ? 1u : depth ? 2u : 4u;
-	if (!(loggedDepthModes & depthMode))
-	{
-		CryLogAlways("[VR accessories] %ux%u, depth range 0..%.4f, target %s", width, height, depthRange,
-			useDepth ? "first-person snapshot" : depth ? "incompatible" : "unavailable");
-		loggedDepthModes |= depthMode;
-	}
-	if (useDepth)
-	{
-		D3D10StateGuard guard(m_device.Get());
-		m_device->OMSetRenderTargets(1, target.GetAddressOf(), depth);
-		ImGui_ImplDX10_RenderDrawData(&data);
-	}
-	else
-		ImGui_ImplDX10_RenderDrawData(&data);
+	// The DX10 backend restores the shader but not the pixel constant buffer.
+	D3D10StateGuard guard(m_device.Get());
+	ImGui_ImplDX10_RenderDrawData(&data);
 }

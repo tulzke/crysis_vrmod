@@ -110,8 +110,7 @@ public:
 	bool IsWeaponMenuHidden(EntityId id) const { return id && id == m_weaponMenu.hidden; }
 	int GetWeaponMenuHand() const { return m_weaponMenu.pointer; }
 	void UpdateWeaponAccessories(bool valid, bool triggerDown);
-	void DrawWeaponAccessories(const CCamera& camera, struct ImFont* font,
-		ID3D10DepthStencilView* depth, float depthRange) const;
+	void DrawWeaponAccessories(const CCamera& camera, struct ImFont* font) const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
 	void ResetWeaponGrip();
@@ -246,6 +245,8 @@ private:
 		bool triggerReady = false;
 		bool visible = false;
 		Vec3 right = Vec3(ZERO), up = Vec3(ZERO);
+		Matrix34 wrist = Matrix34(IDENTITY);
+		Vec3 fingers[5][4] = {};
 	} m_weaponMenu;
 
 	enum class WeaponSlot { Shoulder, Hip, Explosives, None };

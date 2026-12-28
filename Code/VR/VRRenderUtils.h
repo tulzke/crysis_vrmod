@@ -44,6 +44,13 @@ private:
 
 struct ScopeProjection;
 
+// Mirrors WeaponHand in WeaponMenu.ps.hlsl. Eye space is X right, Y forward, Z up.
+struct WeaponHandMask
+{
+	Vec4 projection, wrist;
+	Vec4 fingers[5][4];
+};
+
 class VRRenderUtils
 {
 public:
@@ -54,8 +61,7 @@ public:
     void CopyEyeToScreenMirror(ID3D10ShaderResourceView* eyeTexture, const RectF& bounds);
 	bool CaptureScope(IDXGISwapChain* swapChain, const Vec2i& size);
 	void DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, const ScopeProjection& scope, const Vec4& bounds);
-	ID3D10DepthStencilView* CaptureWeaponDepth(ID3D10DepthStencilView* source, UINT width, UINT height);
-	ID3D10DepthStencilState* ReadOnlyDepth() const { return m_readOnlyDepth.Get(); }
+	void BindWeaponHand(const WeaponHandMask& hand);
 
 private:
     ComPtr<ID3D10Device> m_device;
@@ -71,9 +77,8 @@ private:
     ComPtr<ID3D10BlendState> m_srcAlphaBlend;
     ComPtr<ID3D10BlendState> m_NoBlend;
     ComPtr<ID3D10DepthStencilState> m_disableDepth;
-	ComPtr<ID3D10DepthStencilState> m_readOnlyDepth;
-	ComPtr<ID3D10Texture2D> m_weaponDepth;
-	ComPtr<ID3D10DepthStencilView> m_weaponDepthView;
+	ComPtr<ID3D10PixelShader> m_weaponMenuShader;
+	ComPtr<ID3D10Buffer> m_weaponHandConstants;
 };
 
 extern VRRenderUtils* gVRRenderUtils;

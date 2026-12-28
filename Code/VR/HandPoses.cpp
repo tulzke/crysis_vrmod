@@ -107,27 +107,36 @@ namespace
     };
 }
 
-void ApplyPointingPose(int side, ISkeletonPose& skeleton)
+static const JointData& PointingJoint(int side, int i)
 {
     const JointData* open = side == 0 ? openHandLeft : openHandRight;
     const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;
+    return (i / 4 == 1) ? open[i] : closed[i];
+}
+
+void ApplyPointingPose(int side, ISkeletonPose& skeleton)
+{
     for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
     {
-        const JointData& joint = (i / 4 == 1) ? open[i] : closed[i];
+        const JointData& joint = PointingJoint(side, i);
         const int id = skeleton.GetJointIDByName(joint.name);
         if (id >= 0)
             skeleton.SetPostProcessQuat(id, joint.pose);
     }
 }
 
-Vec3 GetPointingFingertip(int side)
+void GetPointingHandJoints(int side, Vec3 (&joints)[5][4])
 {
-    // Use the same wrist-relative chain as the rendered index finger, including its tip.
-    const JointData* open = side == 0 ? openHandLeft : openHandRight;
-    QuatT tip(IDENTITY);
-    for (int i = 4; i < 8; ++i)
-        tip = tip * open[i].pose;
-    return tip.t;
+    // Both touch and occlusion use the exact chains applied to the hand mesh.
+    for (int finger = 0; finger < 5; ++finger)
+    {
+        QuatT joint(IDENTITY);
+        for (int i = 0; i < 4; ++i)
+        {
+            joint = joint * PointingJoint(side, 4 * finger + i).pose;
+            joints[finger][i] = joint.t;
+        }
+    }
 }
 
 void GetClosedHandContacts(int side, Vec3& index, Vec3& pinky)
