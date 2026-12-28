@@ -886,9 +886,7 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_weapon_yaw_offset", &vr_weapon_yaw_offset, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Adjust weapon horizontal holding angle");
 	pConsole->Register("vr_inventory_distance", &vr_inventory_distance, 0.12f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Distance in meters from the head to the grenade pickup point");
 	pConsole->Register("vr_weapon_crosshair", &vr_weapon_crosshair, 0, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, displays a simple crosshair for player weapons to assist with aiming in VR");
-	pConsole->Register("vr_weapon_stabilization_ms", &vr_weapon_stabilization_ms, 200.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Aim smoothing while holding the support trigger in milliseconds (0 disables stabilization)");
-	pConsole->Register("vr_weapon_aim_sensitivity", &vr_weapon_aim_sensitivity, 0.25f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Fraction of hand rotation applied while holding the support trigger (0.05 to 1)");
-	pConsole->Register("vr_weapon_hold_deg", &vr_weapon_hold_deg, 0.12f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Weapon aim hold radius in degrees (0 uses constant smoothing)");
+	pConsole->Register("vr_weapon_stabilization", &vr_weapon_stabilization, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Support trigger aim stabilization (0 = Off, 1 = Medium, 2 = Strong)");
 	pConsole->Register("vr_vehicle_crosshair", &vr_vehicle_crosshair, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, displays a simple crosshair for vehicle weapons to assist with aiming in VR");
 	pConsole->Register("vr_cutscenes_angle_snap", &vr_cutscenes_angle_snap, 45, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Ignores camera rotation in cutscenes until the angle difference reaches this value, then snaps the angle to the new value");
 	pConsole->Register("vr_cinema_3d", &vr_cinema_3d, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, whenever the game switches to a cinema mode (e.g. binoculars, weapon scopes or cutscenes), the cinema will render in 3D");
@@ -957,9 +955,7 @@ void SCVars::ReleaseVRCVars(IConsole* pConsole)
 	pConsole->UnregisterVariable("vr_movement_hand", true);
 	pConsole->UnregisterVariable("vr_weapon_angle_offset", true);
 	pConsole->UnregisterVariable("vr_inventory_distance", true);
-	pConsole->UnregisterVariable("vr_weapon_stabilization_ms", true);
-	pConsole->UnregisterVariable("vr_weapon_aim_sensitivity", true);
-	pConsole->UnregisterVariable("vr_weapon_hold_deg", true);
+	pConsole->UnregisterVariable("vr_weapon_stabilization", true);
 	pConsole->UnregisterVariable("vr_enable_crosshair", true);
 	pConsole->UnregisterVariable("vr_cutscenes_angle_snap", true);
 	pConsole->UnregisterVariable("vr_cinema_3d", true);

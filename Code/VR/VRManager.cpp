@@ -717,11 +717,17 @@ void VRManager::StabilizedGrip::Release(const QuatT& grip, float dt)
 
 int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 {
-	const float smoothingMs = clamp_tpl(g_pGameCVars->vr_weapon_stabilization_ms, 0.f, 400.f);
+	struct AimPreset { float smoothingMs, sensitivity, holdDegrees; };
+	static constexpr AimPreset presets[] = {
+		{   0.f, 1.00f, 0.00f }, // Off
+		{ 150.f, 0.50f, 0.08f }, // Medium
+		{ 300.f, 0.25f, 0.12f }, // Strong
+	};
+	const auto& preset = presets[clamp_tpl(g_pGameCVars->vr_weapon_stabilization, 0, int(std::size(presets)) - 1)];
 	int support = -1;
 	if (m_offHandWeapon && !m_mainHandReleased)
 		support = m_grippedWeapon == m_offHandWeapon ? GetHandSide(OFF_HAND) : GetPistolSupportHand();
-	if (support < 0 || smoothingMs <= 0.f || (!triggerDown[support] && !m_stabilizedGrip.valid))
+	if (support < 0 || preset.smoothingMs <= 0.f || (!triggerDown[support] && !m_stabilizedGrip.valid))
 	{
 		ResetWeaponStabilization();
 		return -1;
@@ -745,9 +751,7 @@ int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 		return -1;
 	}
 
-	const float sensitivity = clamp_tpl(g_pGameCVars->vr_weapon_aim_sensitivity, 0.05f, 1.f);
-	const float radius = clamp_tpl(g_pGameCVars->vr_weapon_hold_deg, 0.f, 0.25f);
-	m_stabilizedGrip.Track(grip, dt, smoothingMs, sensitivity, radius);
+	m_stabilizedGrip.Track(grip, dt, preset.smoothingMs, preset.sensitivity, preset.holdDegrees);
 	return support;
 }
 
