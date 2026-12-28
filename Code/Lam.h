@@ -201,7 +201,7 @@ private:
 
 	//Laser
 	bool		m_laserActivated;
-	eGeometrySlot m_laserSlot = eIGS_FirstPerson;
+	bool		m_laserFirstPerson = false;
 	EntityId		m_pLaserEntityId;
 	int			m_dotEffectSlot;
 	int			m_laserEffectSlot;

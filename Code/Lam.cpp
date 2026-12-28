@@ -423,10 +423,11 @@ void CLam::CreateLaserEntity(eGeometrySlot slot)
 {
 	// A later weapon pose must not rotate a world-space hit through the floor.
 	// Only the third-person beam needs to inherit the accessory transform.
-	IEntity* parent = slot == eIGS_ThirdPerson ? GetEntity() : nullptr;
+	const bool firstPerson = slot == eIGS_FirstPerson;
+	IEntity* parent = firstPerson ? nullptr : GetEntity();
 	if (m_pLaserEntityId)
 	{
-		if (m_laserSlot == slot && m_pEntitySystem->GetEntity(m_pLaserEntityId))
+		if (m_laserFirstPerson == firstPerson && m_pEntitySystem->GetEntity(m_pLaserEntityId))
 			return;
 		DestroyLaserEntity();
 	}
@@ -441,7 +442,7 @@ void CLam::CreateLaserEntity(eGeometrySlot slot)
 		return;
 
 	m_pLaserEntityId = laser->GetId();
-	m_laserSlot = slot;
+	m_laserFirstPerson = firstPerson;
 	if (parent)
 		parent->AttachChild(laser);
 
@@ -513,11 +514,11 @@ void CLam::PostUpdate(float frameTime)
 	if (!parent)
 		return;
 
-	const eGeometrySlot slot = parent->IsOwnerFP() ? eIGS_FirstPerson : eIGS_ThirdPerson;
-	if (m_pLaserEntityId && m_laserSlot != slot)
-		AttachLAMLaser(true, slot);
+	const bool firstPerson = parent->IsOwnerFP();
+	if (m_pLaserEntityId && m_laserFirstPerson != firstPerson)
+		AttachLAMLaser(true, firstPerson ? eIGS_FirstPerson : eIGS_ThirdPerson);
 
-	if (slot == eIGS_FirstPerson)
+	if (firstPerson)
 		UpdateFPLaser(frameTime, parent);
 	else if (parent->IsSelected())
 		UpdateTPLaser(frameTime, parent);

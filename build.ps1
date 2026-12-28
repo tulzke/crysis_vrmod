@@ -2,7 +2,8 @@
 param(
     [ValidateSet('x64', 'Win32')]
     [string[]] $Platform = @('x64', 'Win32'),
-    [string] $InstallDir = $env:CRYSIS_INSTALL_DIR
+    [string] $InstallDir = $env:CRYSIS_INSTALL_DIR,
+    [switch] $Rebuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +45,7 @@ if ($InstallDir) {
 }
 
 $launcherSource = Join-Path $PSScriptRoot 'Code/ThirdParty/c1-launcher'
-foreach ($targetPlatform in $Platform) {
+function Invoke-CrysisPlatformBuild([string] $targetPlatform, [System.IO.FileStream] $buildState) {
     $launcherBuild = Join-Path $PSScriptRoot ".vs/launcher-$toolset-$targetPlatform"
     & $cmake -S $launcherSource -B $launcherBuild -G $generator -A $targetPlatform `
         -T "$toolset,host=x64" "-DCMAKE_GENERATOR_INSTANCE=$vsPath"
@@ -62,11 +63,30 @@ foreach ($targetPlatform in $Platform) {
     if ($targetPlatform -eq 'Win32') {
         $modArgs += "/p:LinkToolPath=$(Join-Path $compiler.FullName 'bin/Hostx64/x86')"
     }
+    # A failed compile can leave incomplete header dependencies in CL.read.1.tlog.
+    # Keep the marker until MSBuild succeeds, including across interrupted runs.
+    if ($Rebuild -or $buildState.Length -ne 0) {
+        $modArgs += '/t:Rebuild'
+    }
+    $buildState.SetLength(1)
     & $msbuild @modArgs
     if ($LASTEXITCODE -ne 0) { throw "Could not build the $targetPlatform mod DLL." }
+    $buildState.SetLength(0)
 
     if ($InstallDir) {
         & (Join-Path $PSScriptRoot 'install.bat') $targetPlatform $InstallDir
         if ($LASTEXITCODE -ne 0) { throw "Could not copy the $targetPlatform mod to $InstallDir." }
+    }
+}
+
+$stateDir = [System.IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '.vs'))
+foreach ($targetPlatform in $Platform) {
+    # Two builds must never write the same platform's objects, PDB and tracking logs.
+    $statePath = Join-Path $stateDir.FullName "VRMod-$targetPlatform.build"
+    $state = [System.IO.File]::Open($statePath, 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        Invoke-CrysisPlatformBuild $targetPlatform $state
+    } finally {
+        $state.Dispose()
     }
 }
