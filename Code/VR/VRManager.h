@@ -66,8 +66,8 @@ public:
 	Matrix34 GetControllerWeaponTransform(int side);
 	Matrix34 GetWorldControllerWeaponTransform(int side);
 	Quat GetMovementControllerQuat();
-	Vec3 GetControllerVelocity(int side);
-	Vec3 GetControllerWorldVelocity(int side);
+	Vec3 GetControllerVelocity(int side, Vec3* angularVelocity = nullptr);
+	Vec3 GetControllerWorldVelocity(int side, Vec3* angularVelocity = nullptr);
 	void ModifyPlayerEye(CPlayer* pPlayer, Vec3& eyePosition, Vec3& eyeDirection);
 	Quat GetHMDQuat();
 
@@ -441,15 +441,11 @@ private:
 	ReloadInteraction m_manualReload;
 	EntityId m_reloadMagazineModel = 0;
 	EntityId m_reloadPouchModel = 0;
-	EntityId m_droppedReloadMagazine = 0;
-	float m_droppedMagazineTime = 0.f;
-	Vec3 m_droppedMagazineVelocity = Vec3(ZERO);
 	ReloadRig* GetReloadRig(CWeapon& weapon);
 	void RefreshReloadGripPose(ReloadRig& rig, int profileIndex);
 	IEntity* PrepareReloadMagazineModel(EntityId& id, const char* mesh, const Vec3& position);
 	void HideRifleReloadModels();
-	void DropReloadMagazine(const Matrix34& weaponInPlayer, const Vec3& velocity);
-	void UpdateDroppedReloadMagazine();
+	void DropReloadMagazine(const Matrix34& weaponInPlayer, const char* mesh, bool isFY71, int hand);
 	Vec3 SampleGrenadeHand(int side);
 	void UpdateGrenadeAim(int side, const Vec3& aimPosition, const Vec3& shoulder, const Vec3& gaze);
 

@@ -267,16 +267,20 @@ Matrix34 OpenXRInput::GetControllerWeaponTransform(int hand)
 	return GetControllerTransform(hand) * gripAngleAdjust * correction;
 }
 
-Vec3 OpenXRInput::GetControllerVelocity(int hand)
+Vec3 OpenXRInput::GetControllerVelocity(int hand, Vec3* angularVelocity)
 {
 	hand = clamp_tpl(hand, 0, 1);
 
 	XrSpaceLocation location{ XR_TYPE_SPACE_LOCATION };
 	XrSpaceVelocity velocity { XR_TYPE_SPACE_VELOCITY };
 	location.next = &velocity;
-	XR_CheckResult(xrLocateSpace(m_gripSpace[hand], m_trackingSpace, gXR->GetNextFrameDisplayTime(), &location), "locating grip velocity", m_instance);
-
-	return OpenXRToCrysis(velocity.linearVelocity);
+	const bool valid = XR_CheckResult(xrLocateSpace(m_gripSpace[hand], m_trackingSpace,
+		gXR->GetNextFrameDisplayTime(), &location), "locating grip velocity", m_instance);
+	if (angularVelocity)
+		*angularVelocity = valid && (velocity.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)
+			? OpenXRToCrysis(velocity.angularVelocity) : Vec3(ZERO);
+	return valid && (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT)
+		? OpenXRToCrysis(velocity.linearVelocity) : Vec3(ZERO);
 }
 
 void OpenXRInput::EnableHandMovementForQuickMenu()

@@ -4,6 +4,7 @@
 #include "Game.h"
 #include "GameCVars.h"
 #include "HandPoses.h"
+#include "IDebrisMgr.h"
 #include "ISound.h"
 #include "OpenXRRuntime.h"
 #include "Player.h"
@@ -19,6 +20,8 @@ namespace
 		const char* character;
 		const char* magazine;
 		const char* incendiaryMagazine;
+		const char* droppedMagazine;
+		const char* droppedIncendiaryMagazine;
 		const char* boltJoints[4];
 		float magazinePhase;
 		float boltPhase;
@@ -38,6 +41,7 @@ namespace
 		// Reverse the SCAR press on release. Later frames push the catch into the magazine.
 		{ "SCAR", "objects/weapons/us/scar/scar_l-c_fp.chr",
 			"objects/weapons/attachments/magazine_rifle/magazine_rifle_fp.cgf", nullptr,
+			"objects/weapons/attachments/magazine_rifle/magazine_rifle_tp.cgf", nullptr,
 			{ "lever_handle_term", "lever_handle", "lever_main", "lever_term" }, 0.48f, 0.66146f, 0, 0.18f, 0.19777f, 0.18f,
 			"Sounds/weapons:scar:scar_reload_02_grabclip",
 			"Sounds/weapons:scar:scar_reload_03_clipout",
@@ -47,6 +51,7 @@ namespace
 			"Sounds/weapons:scar:scar_reload_07_cockfwd" },
 		{ "FY71", "objects/weapons/asian/fy71/fy_71_fp.chr",
 			"objects/weapons/asian/fy71/fy71_clip_fp.cgf", "objects/weapons/asian/fy71/fy71_inc_clip_fp.cgf",
+			"objects/weapons/asian/fy71/fy71_clip_tp.cgf", "objects/weapons/asian/fy71/fy71_inc_clip_tp.cgf",
 			{ "lever_01", "lever", nullptr, nullptr }, 0.42f, 0.75f, 1, 0.16f, 0.22f, 0.25f,
 			nullptr,
 			"Sounds/weapons:fy71:fy71_reload_02_clipout",
@@ -558,48 +563,69 @@ void VRManager::HideRifleReloadModels()
 	}
 }
 
-void VRManager::DropReloadMagazine(const Matrix34& weaponInPlayer, const Vec3& velocity)
+void VRManager::DropReloadMagazine(const Matrix34& weaponInPlayer, const char* mesh, bool isFY71, int hand)
 {
-	if (!m_reloadMagazineModel)
+	IDebrisMgr* debris = g_pGame->GetIGameFramework()->GetDebrisMgr();
+	IEntity* held = gEnv->pEntitySystem->GetEntity(m_reloadMagazineModel);
+	if (!debris || !held || !held->GetStatObj(0))
 		return;
-	if (m_droppedReloadMagazine)
-		gEnv->pEntitySystem->RemoveEntity(m_droppedReloadMagazine);
-	m_droppedReloadMagazine = m_reloadMagazineModel;
-	m_reloadMagazineModel = 0;
-	if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_droppedReloadMagazine))
-	{
-		SyncEquipmentCloak(*entity, nullptr);
-		entity->SetSlotFlags(0, entity->GetSlotFlags(0) & ~ENTITY_SLOT_RENDER_NEAREST);
-		ShowReloadMagazine(*entity, GetBaseVRTransform(true) * weaponInPlayer * Matrix34(m_manualReload.magazineInWeapon));
-	}
-	m_droppedMagazineTime = 0.f;
-	m_droppedMagazineVelocity = velocity;
-}
 
-void VRManager::UpdateDroppedReloadMagazine()
-{
-	IEntity* magazine = gEnv->pEntitySystem->GetEntity(m_droppedReloadMagazine);
-	if (!magazine)
+	// Only the third-person meshes have collision geometry. Match the grip
+	// centers and axes, keeping the cloaked first-person display for reuse.
+	const Matrix34 world = GetBaseVRTransform(true) * weaponInPlayer * Matrix34(m_manualReload.magazineInWeapon);
+	const Vec3 center = world.TransformPoint(held->GetStatObj(0)->GetAABB().GetCenter());
+	const Matrix33 axes = isFY71
+		? Matrix33(Vec3(0, 0, 1), Vec3(1, 0, 0), Vec3(0, 1, 0))
+		: Matrix33::CreateRotationZ(-0.5f * gf_PI);
+	SEntitySpawnParams spawn;
+	spawn.pClass = gEnv->pEntitySystem->GetClassRegistry()->GetDefaultClass();
+	spawn.sName = "VR dropped magazine";
+	spawn.nFlags = ENTITY_FLAG_CLIENT_ONLY | ENTITY_FLAG_NO_SAVE | ENTITY_FLAG_NO_PROXIMITY;
+	spawn.vPosition = center;
+	spawn.qRotation = Quat(Matrix33(world) * axes);
+	IEntity* entity = gEnv->pEntitySystem->SpawnEntity(spawn);
+	if (!entity)
+		return;
+	if (entity->LoadGeometry(0, mesh) != 0 || !entity->GetStatObj(0) || entity->GetStatObj(0)->IsDefaultObject())
 	{
-		m_droppedReloadMagazine = 0;
+		gEnv->pEntitySystem->RemoveEntity(entity->GetId());
 		return;
 	}
-	const float dt = min(0.05f, gEnv->pTimer->GetFrameTime());
-	m_droppedMagazineTime += dt;
-	if (m_droppedMagazineTime > 0.65f)
+	entity->SetPos(center - spawn.qRotation * entity->GetStatObj(0)->GetAABB().GetCenter());
+
+	SEntityPhysicalizeParams params;
+	params.type = PE_RIGID;
+	params.nSlot = 0;
+	params.mass = 0.3f;
+	params.nFlagsOR = pef_never_affect_triggers | pef_cannot_squash_players;
+	entity->Physicalize(params);
+	IPhysicalEntity* body = entity->GetPhysics();
+	pe_status_nparts parts;
+	if (!body || body->GetStatus(&parts) <= 0)
 	{
-		gEnv->pEntitySystem->RemoveEntity(m_droppedReloadMagazine);
-		m_droppedReloadMagazine = 0;
+		gEnv->pEntitySystem->RemoveEntity(entity->GetId());
 		return;
 	}
-	m_droppedMagazineVelocity.z -= 9.81f * dt;
-	magazine->SetPos(magazine->GetWorldPos() + m_droppedMagazineVelocity * dt);
+	pe_params_part collision;
+	collision.flagsAND = ~(geom_colltype_player | geom_colltype_vehicle | geom_colltype_ray);
+	collision.flagsColliderAND = collision.flagsColliderOR = geom_colltype_debris;
+	body->SetParams(&collision);
+
+	pe_action_set_velocity release;
+	release.v = GetControllerWorldVelocity(hand, &release.w);
+	// The tracking origin is at the grip, while physics expects the velocity at the center of mass.
+	pe_status_dynamics dynamics;
+	const Vec3 origin = body->GetStatus(&dynamics) ? dynamics.centerOfMass : center;
+	release.v += release.w.Cross(origin - GetWorldControllerTransform(hand).GetTranslation());
+	body->Action(&release);
+	pe_action_awake wake;
+	body->Action(&wake);
+	debris->AddPiece(entity);
 }
 
 void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const bool (&pressed)[2],
 	const bool (&valid)[2])
 {
-	UpdateDroppedReloadMagazine();
 	auto& interaction = m_manualReload;
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
 	const bool active = weapon && weapon->UsesVRManualReload() && weapon->IsSelected();
@@ -675,6 +701,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 	const QuatT socket = live->GetAbsJointByID(magazineId) * offset;
 	const bool incendiary = profile.incendiaryMagazine && weapon->GetAccessory("FY71IncendiaryAmmo");
 	const char* mesh = incendiary ? profile.incendiaryMagazine : profile.magazine;
+	const char* droppedMesh = incendiary ? profile.droppedIncendiaryMagazine : profile.droppedMagazine;
 	const Vec3* hook = isFY71 ? (incendiary ? &fyIncendiaryHook : &fyHook) : nullptr;
 	const Matrix34 grenade = GetGrenadePickupTransform();
 	const Vec3 pouchCenter = grenade.TransformPoint(Vec3(-0.10f, 0.f, 0.10f));
@@ -944,7 +971,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			}
 			else
 			{
-				DropReloadMagazine(weaponInPlayer, Vec3(ZERO));
+				DropReloadMagazine(weaponInPlayer, droppedMesh, isFY71, support);
 				CancelManualReload();
 			}
 			return;
@@ -962,7 +989,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		else if (!down[side])
 		{
 			if (!extracting || interaction.removedRounds >= 0)
-				DropReloadMagazine(weaponInPlayer, GetControllerWorldVelocity(side));
+				DropReloadMagazine(weaponInPlayer, droppedMesh, isFY71, side);
 			CancelManualReload();
 			updatePouch();
 		}

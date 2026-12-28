@@ -17,7 +17,7 @@ public:
 
 	Matrix34 GetControllerTransform(int hand);
 	Matrix34 GetControllerWeaponTransform(int hand);
-	Vec3 GetControllerVelocity(int hand);
+	Vec3 GetControllerVelocity(int hand, Vec3* angularVelocity = nullptr);
 
 	void EnableHandMovementForQuickMenu();
 	void DisableHandMovementForQuickMenu();

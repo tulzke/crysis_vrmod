@@ -105,10 +105,10 @@ void VRManager::Shutdown()
 	m_viewDistancePercent = 0;
 
 	m_grenadeGripCharacter = nullptr;
-	for (EntityId id : {m_reloadMagazineModel, m_reloadPouchModel, m_droppedReloadMagazine})
+	for (EntityId id : {m_reloadMagazineModel, m_reloadPouchModel})
 		if (id && gEnv && gEnv->pEntitySystem)
 			gEnv->pEntitySystem->RemoveEntity(id);
-	m_reloadMagazineModel = m_reloadPouchModel = m_droppedReloadMagazine = 0;
+	m_reloadMagazineModel = m_reloadPouchModel = 0;
 	for (auto& rig : m_reloadRigs)
 		rig = ReloadRig{};
 	m_shotgunRig = ShotgunRig{};
@@ -768,17 +768,30 @@ Quat VRManager::GetMovementControllerQuat()
 	return Quat(controllerTransform);
 }
 
-Vec3 VRManager::GetControllerVelocity(int side)
+Vec3 VRManager::GetControllerVelocity(int side, Vec3* angularVelocity)
 {
-	Vec3 controllerVelocity = gXR->GetInput()->GetControllerVelocity(side);
-	Matrix33 refTransform = GetReferenceTransform();
-	return refTransform.TransformVector(controllerVelocity);
+	const Vec3 velocity = gXR->GetInput()->GetControllerVelocity(side, angularVelocity);
+	const Matrix33 reference = GetReferenceTransform();
+	if (angularVelocity)
+		*angularVelocity = reference.TransformVector(*angularVelocity);
+	return reference * velocity;
 }
 
-Vec3 VRManager::GetControllerWorldVelocity(int side)
+Vec3 VRManager::GetControllerWorldVelocity(int side, Vec3* angularVelocity)
 {
-	Matrix34 view = GetBaseVRTransform(true);
-	return view.TransformVector(GetControllerVelocity(side));
+	const Matrix34 view = GetBaseVRTransform(true);
+	Vec3 velocity = view.TransformVector(GetControllerVelocity(side, angularVelocity));
+	if (angularVelocity)
+		*angularVelocity = view.TransformVector(*angularVelocity);
+
+	// OpenXR only reports motion in the tracking space. Include the player's
+	// actual world velocity, including any platform carrying them.
+	CPlayer* player = GetLocalPlayer();
+	IPhysicalEntity* body = player ? player->GetEntity()->GetPhysics() : nullptr;
+	pe_status_living living;
+	if (body && body->GetStatus(&living))
+		velocity += living.vel;
+	return velocity;
 }
 
 void VRManager::ModifyPlayerEye(CPlayer* pPlayer, Vec3& eyePosition, Vec3& eyeDirection)
