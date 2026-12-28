@@ -109,8 +109,8 @@ public:
 	bool IsWeaponMenuModel(EntityId id) const { return id && id == m_weaponMenu.model; }
 	bool IsWeaponMenuHidden(EntityId id) const { return id && id == m_weaponMenu.hidden; }
 	int GetWeaponMenuHand() const { return m_weaponMenu.pointer; }
-	void UpdateWeaponAccessories(bool valid, bool triggerDown);
-	void DrawWeaponAccessories(const CCamera& camera, struct ImFont* font) const;
+	void UpdateWeaponAccessories(bool visible, bool inputValid, bool triggerDown);
+	void DrawWeaponAccessories(ID3D10Texture2D* eye, const CCamera& camera, struct ImFont* font) const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
 	void ResetWeaponGrip();
@@ -234,6 +234,9 @@ private:
 		int selected = 0;
 		float rowDirection = 1.f;
 		Vec3 offset = Vec3(ZERO);
+		int parent = -1;
+		Vec3 mount = Vec3(ZERO);
+		Vec3 Anchor(CWeapon& model) const;
 	};
 	struct WeaponMenu
 	{
@@ -244,10 +247,14 @@ private:
 		int expanded = -1, hovered = -1;
 		bool triggerReady = false;
 		bool visible = false;
+		bool handValid = false;
 		Vec3 right = Vec3(ZERO), up = Vec3(ZERO);
 		Matrix34 wrist = Matrix34(IDENTITY);
 		Vec3 fingers[5][4] = {};
+		_smart_ptr<ICharacterInstance> mountPose;
+		int mountAnimation = -1;
 	} m_weaponMenu;
+	void SampleWeaponMounts();
 
 	enum class WeaponSlot { Shoulder, Hip, Explosives, None };
 	WeaponSlot GetWeaponSlot();

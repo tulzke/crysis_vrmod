@@ -231,6 +231,43 @@ namespace
 	}
 }
 
+Vec3 VRManager::AccessoryControl::Anchor(CWeapon& model) const
+{
+	const int slot = CItem::eIGS_FirstPerson;
+	IEntity* entity = model.GetEntity();
+	ICharacterInstance* fp = entity->GetCharacter(slot);
+	ISkeletonPose* pose = fp ? fp->GetISkeletonPose() : nullptr;
+	if (pose && parent >= 0 && parent < pose->GetJointCount())
+		return entity->GetSlotWorldTM(slot).TransformPoint(pose->GetAbsJointByID(parent) * mount);
+	return model.GetSlotHelperPos(slot, bone.c_str(), true);
+}
+
+void VRManager::SampleWeaponMounts()
+{
+	auto& menu = m_weaponMenu;
+	if (!menu.mountPose)
+		return;
+
+	// Idle animations park unused helpers behind the player. Sample the stock
+	// modification pose on a separate character so the tracked gun never moves.
+	// While the clip streams in, the skeleton's bind pose already gives us
+	// stable anchors (also used for joints with no track in the modify clip).
+	IAnimationSet* animations = menu.mountPose->GetIAnimationSet();
+	if (animations && SampleGripAnimation(*menu.mountPose, 0.95f))
+	{
+		if (!(animations->GetAnimationFlags(menu.mountAnimation) & CA_ASSET_LOADED))
+			return;
+		ISkeletonPose* pose = menu.mountPose->GetISkeletonPose();
+		for (auto& control : menu.controls)
+		{
+			const int joint = pose->GetJointIDByName(control.bone.c_str());
+			if (joint >= 0 && control.parent >= 0 && pose->GetParentIDByID(joint) == control.parent)
+				control.mount = pose->GetRelJointByID(joint).t;
+		}
+	}
+	menu.mountPose = nullptr;
+}
+
 bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::SWeaponAccessorySlot>& slots)
 {
 	CPlayer* player = GetLocalPlayer();
@@ -255,7 +292,9 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 	if (IsWeaponHeldOnlyByOffHand(model->GetEntityId()))
 		hand = 1 - hand;
 
-	if (!model->GetEntity()->GetCharacter(CItem::eIGS_FirstPerson) || IsHoldingGrenade(1 - hand))
+	ICharacterInstance* fp = model->GetEntity()->GetCharacter(CItem::eIGS_FirstPerson);
+	ISkeletonPose* skeleton = fp ? fp->GetISkeletonPose() : nullptr;
+	if (!skeleton || IsHoldingGrenade(1 - hand))
 		return false;
 
 	if (!IsWeaponHeldOnlyByOffHand(model->GetEntityId()))
@@ -276,6 +315,16 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 		AccessoryControl control;
 		control.name = slot.name;
 		control.bone = slot.bone;
+		// The left SOCOM has no inspection clip and its silencer helper is
+		// at the body origin in the bind pose. Both pistols have a muzzle.
+		if (slot.name == "silencer_attach_socom" && skeleton->GetJointIDByName("weapon_term") >= 0)
+			control.bone = "weapon_term";
+		const int joint = skeleton->GetJointIDByName(control.bone.c_str());
+		if (joint >= 0)
+		{
+			control.parent = skeleton->GetParentIDByID(joint);
+			control.mount = skeleton->GetDefaultRelJointByID(joint).t;
+		}
 		control.rowDirection = RowDirection(slot.name);
 		control.offset = ControlOffset(slot, menu.pointer);
 		layout += " ";
@@ -292,6 +341,22 @@ bool VRManager::BeginWeaponAccessories(CWeapon& weapon, const std::vector<CHUD::
 		menu.controls.push_back(std::move(control));
 	}
 	CryLogAlways("[VR accessories] %s slots:%s", weapon.GetEntity()->GetClass()->GetName(), layout.c_str());
+	const char* path = fp->GetFilePath();
+	if (path && *path)
+		menu.mountPose = gEnv->pCharacterManager->CreateInstance(path);
+	if (menu.mountPose)
+	{
+		for (const char* clip : {"enter_modify_right_01", "enter_modify_left_01", "enter_modify_01"})
+		{
+			if (StartGripAnimation(*menu.mountPose, clip) > 0.f)
+			{
+				menu.mountAnimation = menu.mountPose->GetIAnimationSet()->GetAnimIDByName(clip);
+				break;
+			}
+		}
+		if (menu.mountAnimation < 0)
+			menu.mountPose = nullptr;
+	}
 	if (menu.hidden)
 		if (CWeapon* hidden = player->GetWeapon(menu.hidden))
 			hidden->OnVREquipmentChanged();
@@ -308,12 +373,12 @@ void VRManager::EndWeaponAccessories()
 			pistol->OnVREquipmentChanged();
 }
 
-void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
+void VRManager::UpdateWeaponAccessories(bool visible, bool inputValid, bool triggerDown)
 {
 	auto& menu = m_weaponMenu;
 	menu.visible = false;
 	CHUD* hud = g_pGame->GetHUD();
-	if (!valid || !gXR->ArePosesValid() || !hud || hud->GetModalHUD() != hud->GetWeaponMenu())
+	if (!visible || !gXR->ArePosesValid() || !hud || hud->GetModalHUD() != hud->GetWeaponMenu())
 	{
 		menu.expanded = menu.hovered = -1;
 		menu.triggerReady = false;
@@ -335,24 +400,31 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 		return;
 	}
 
-	const bool click = triggerDown && menu.triggerReady;
-	menu.triggerReady = !triggerDown;
+	SampleWeaponMounts();
+	// Losing the free controller or its trigger must not hide the controls on
+	// the gun. Require a release after tracking resumes to avoid a stray click.
+	const bool click = inputValid && triggerDown && menu.triggerReady;
+	menu.triggerReady = inputValid && !triggerDown;
 	const Quat head = Quat(GetBaseVRTransform(true)) * GetHMDQuat().GetNormalized();
 	menu.right = head.GetColumn0();
 	menu.up = head.GetColumn2();
 	const Matrix34 world = model->GetEntity()->GetWorldTM();
-	menu.wrist = world * Matrix34(model->CalcHandFromControllerInWeapon(menu.pointer));
-	const Vec3 tip = menu.wrist.TransformPoint(menu.fingers[1][3]);
+	if (gXR->GetInput()->HasControllerPose(menu.pointer))
+	{
+		menu.wrist = world * Matrix34(model->CalcHandFromControllerInWeapon(menu.pointer));
+		menu.handValid = true;
+	}
 	menu.visible = true;
 
 	const int previous = menu.expanded;
 	const int previousRow = menu.hovered;
 	menu.expanded = menu.hovered = -1;
+	const Vec3 tip = menu.wrist.TransformPoint(menu.fingers[1][3]);
 	float bestDistance = FLT_MAX;
 	for (int i = 0; i < (int)menu.controls.size(); ++i)
 	{
 		auto& control = menu.controls[i];
-		const Vec3 anchor = model->GetSlotHelperPos(CItem::eIGS_FirstPerson, control.bone.c_str(), true);
+		const Vec3 anchor = control.Anchor(*model);
 		const Vec3 center = anchor + world.TransformVector(control.offset);
 		const char* current = weapon->CurrentAttachment(control.name.c_str());
 		control.selected = 0;
@@ -360,6 +432,8 @@ void VRManager::UpdateWeaponAccessories(bool valid, bool triggerDown)
 			if (!stricmp(control.options[j].id.c_str(), current))
 				control.selected = j;
 
+		if (!inputValid)
+			continue;
 		const Vec3 delta = tip - center;
 		const int last = i == previous ? (int)control.options.size() : 0;
 		const int row = TouchRow(delta.Dot(menu.right), control.rowDirection * delta.Dot(menu.up),
@@ -440,10 +514,10 @@ namespace
 	}
 }
 
-void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
+void VRManager::DrawWeaponAccessories(ID3D10Texture2D* eye, const CCamera& camera, ImFont* font) const
 {
 	const auto& menu = m_weaponMenu;
-	if (!menu.visible || !font || !m_device)
+	if (!menu.visible || !eye || !font || !m_device)
 		return;
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* model = player ? player->GetWeapon(menu.model) : nullptr;
@@ -453,7 +527,9 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
 	// Use a stand-alone draw list. Do not start a second interactive ImGui frame
 	// or consume any input. The backend restores the viewport and depth state.
 	ImGui_ImplDX10_NewFrame();
-	const UINT width = gEnv->pRenderer->GetWidth(), height = gEnv->pRenderer->GetHeight();
+	D3D10_TEXTURE2D_DESC desc;
+	eye->GetDesc(&desc);
+	const UINT width = desc.Width, height = desc.Height;
 	const float focal = 0.5f * height / tanf(camera.GetFov() * 0.5f);
 	const Matrix34 view = camera.GetMatrix().GetInvertedFast();
 	const Matrix34 world = model->GetEntity()->GetWorldTM();
@@ -478,6 +554,8 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
 			mask.fingers[finger][i] = Vec4(wrist.TransformPoint(menu.fingers[finger][i]), radii[i]);
 	auto setDepth = [&](float distance)
 	{
+		if (!menu.handValid)
+			return;
 		mask.projection.w = distance;
 		draw.AddCallback(BindRowHand, &mask, sizeof(mask));
 	};
@@ -485,20 +563,16 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
 	const int line = g_pGameCVars->hud_colorLine;
 	const int over = g_pGameCVars->hud_colorOver;
 	const ImU32 accent = HudColor(g_pGameCVars->hud_colorText, 220);
-	auto anchorOf = [&](const AccessoryControl& control)
-	{
-		return model->GetSlotHelperPos(CItem::eIGS_FirstPerson, control.bone.c_str(), true);
-	};
 	for (int i = 0; i < (int)menu.controls.size(); ++i)
 	{
 		const auto& control = menu.controls[i];
-		const Vec3 anchor = anchorOf(control);
+		const Vec3 anchor = control.Anchor(*model);
 		const Vec3 button = anchor + world.TransformVector(control.offset);
 		const bool expanded = i == menu.expanded;
 		if (!expanded && menu.expanded >= 0)
 		{
 			const auto& open = menu.controls[menu.expanded];
-			const Vec3 offset = button - (anchorOf(open) + world.TransformVector(open.offset));
+			const Vec3 offset = button - (open.Anchor(*model) + world.TransformVector(open.offset));
 			const float along = open.rowDirection * offset.Dot(menu.up);
 			if (fabsf(offset.Dot(menu.right)) < halfWidth * 2 && along > -rowPitch
 				&& along < rowPitch * (open.options.size() + 1))
@@ -572,7 +646,12 @@ void VRManager::DrawWeaponAccessories(const CCamera& camera, ImFont* font) const
 	data.AddDrawList(&draw);
 	data.Valid = true;
 
-	// The DX10 backend restores the shader but not the pixel constant buffer.
+	ComPtr<ID3D10RenderTargetView> target;
+	CHECK_D3D10(m_device->CreateRenderTargetView(eye, nullptr, target.GetAddressOf()));
+	if (!target)
+		return;
+	// The DX10 backend leaves the render target and pixel constant buffer to us.
 	D3D10StateGuard guard(m_device.Get());
+	m_device->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
 	ImGui_ImplDX10_RenderDrawData(&data);
 }

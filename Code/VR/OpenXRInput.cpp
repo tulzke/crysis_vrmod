@@ -176,7 +176,7 @@ void OpenXRInput::Update()
 	UpdateGripAmount();
 	if (gVR->IsWeaponMenuActive() && (syncResult != XR_SUCCESS || g_pGame->GetMenu()->IsMenuActive()
 		|| g_pGame->GetMenu()->IsLoadingScreenActive() || gEnv->pSystem->IsSerializingFile()))
-		gVR->UpdateWeaponAccessories(false, false);
+		gVR->UpdateWeaponAccessories(false, false, false);
 	if (syncResult != XR_SUCCESS)
 	{
 		PauseWeaponInput();
@@ -780,9 +780,9 @@ void OpenXRInput::UpdateHUDActions()
 	{
 		const int side = gVR->GetWeaponMenuHand();
 		const auto trigger = ReadBooleanAction(side == g_pGameCVars->vr_weapon_hand ? m_primaryFire : m_use);
-		const bool valid = trigger.isActive && HasControllerPose(0) && HasControllerPose(1)
-			&& !gEnv->pConsole->IsOpened() && !g_pGame->GetIGameFramework()->IsGamePaused();
-		gVR->UpdateWeaponAccessories(valid, trigger.currentState);
+		const bool visible = !gEnv->pConsole->IsOpened() && !g_pGame->GetIGameFramework()->IsGamePaused();
+		const bool inputValid = trigger.isActive && HasControllerPose(0) && HasControllerPose(1);
+		gVR->UpdateWeaponAccessories(visible, inputValid, trigger.currentState);
 		return;
 	}
 	if (weaponMenu)

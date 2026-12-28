@@ -417,9 +417,7 @@ void VRRenderer::RenderWorld(CCamera& camera, SystemRenderFunc renderFunc, ISyst
 	if (drawHelpers)
 	{
 		gVR->DrawGrenadeArc();
-		if (gVR->IsWeaponMenuActive())
-			gVR->DrawWeaponAccessories(camera, m_gui.GetWeaponMenuFont());
-		else if (!m_scopeActive)
+		if (!gVR->IsWeaponMenuActive() && !m_scopeActive)
 			DrawCrosshair();
 	}
 
@@ -448,7 +446,8 @@ ID3D10Texture2D* VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFun
 	}
 	CFlashMenuObject* menu = static_cast<CGame*>(gEnv->pGame)->GetMenu();
 	// do not render while in menu, as it shows a rotating game world that is disorienting
-	if (!menu->IsMenuActive() && renderMode != RM_2D)
+	const bool drawWorld = !menu->IsMenuActive() && renderMode != RM_2D;
+	if (drawWorld)
 	{
 		RenderWorld(eyeCam, renderFunc, pSystem, renderMode == RM_VR);
 	}
@@ -461,6 +460,10 @@ ID3D10Texture2D* VRRenderer::RenderSingleEye(int eye, SystemRenderFunc renderFun
 	DrawHUDFaders();
 
 	ID3D10Texture2D* texture = gVR->CaptureEye(eye);
+	// As with the scope, composite onto the final eye while D3D10 still owns
+	// it. RenderWorld may leave a temporary or downscaled target bound.
+	if (texture && drawWorld && renderMode == RM_VR && gVR->IsWeaponMenuActive())
+		gVR->DrawWeaponAccessories(texture, eyeCam, m_gui.GetWeaponMenuFont());
 	m_currentEye = -1;
 	return texture;
 }
