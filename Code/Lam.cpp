@@ -58,6 +58,7 @@ CLam::CLam()
 CLam::~CLam()
 {
 	s_lasers.erase(this);
+	DestroyLaserEntity();
 	OnReset();
 }
 
@@ -286,35 +287,21 @@ void CLam::OnSelect(bool select)
 //-------------------------------------------------------------------------
 void CLam::AttachLAMLaser(bool attach, eGeometrySlot slot)
 {
-	if(slot==eIGS_ThirdPerson)
+	if (!attach)
 	{
-		if(attach)
-		{
-			CreateLaserEntity();
-			SetLaserGeometry(m_lamparams.laser_geometry_tp);
-			UpdateLaserScale(1.0f,m_pEntitySystem->GetEntity(m_pLaserEntityId));
-			m_lastLaserHitPt.Set(0,0,0);
-			m_lastLaserHitSolid = false;
-			CreateLaserDot(m_lamparams.laser_dot[slot],slot);
+		DestroyLaserEntity();
+		return;
+	}
 
-		}
-		else
-		{
-			DestroyLaserEntity();
-		}
-	}
-	else if(slot==eIGS_FirstPerson)
+	CreateLaserEntity(slot);
+	if (slot == eIGS_ThirdPerson)
 	{
-		if(attach)
-		{
-			CreateLaserEntity();
-			CreateLaserDot(m_lamparams.laser_dot[slot],slot);
-		}
-		else
-		{
-			DestroyLaserEntity();
-		}
+		SetLaserGeometry(m_lamparams.laser_geometry_tp);
+		UpdateLaserScale(1.0f, m_pEntitySystem->GetEntity(m_pLaserEntityId));
+		m_lastLaserHitPt.Set(0,0,0);
+		m_lastLaserHitSolid = false;
 	}
+	CreateLaserDot(m_lamparams.laser_dot[slot], slot);
 }
 
 //-------------------------------------------------------------------------
@@ -432,44 +419,35 @@ void CLam::SaveLastState()
 }
 
 //---------------------------------------------------------------------------
-void CLam::CreateLaserEntity()
+void CLam::CreateLaserEntity(eGeometrySlot slot)
 {
-	if(m_pLaserEntityId)
+	// A later weapon pose must not rotate a world-space hit through the floor.
+	// Only the third-person beam needs to inherit the accessory transform.
+	IEntity* parent = slot == eIGS_ThirdPerson ? GetEntity() : nullptr;
+	if (m_pLaserEntityId)
 	{
-		//Check if entity is valid
-		IEntity *pEntity = m_pEntitySystem->GetEntity(m_pLaserEntityId);
-		if(!pEntity)
-			m_pLaserEntityId = 0;
+		if (m_laserSlot == slot && m_pEntitySystem->GetEntity(m_pLaserEntityId))
+			return;
+		DestroyLaserEntity();
 	}
 
-	if (!m_pLaserEntityId)
-	{
-		SEntitySpawnParams spawnParams;
-		spawnParams.pClass = gEnv->pEntitySystem->GetClassRegistry()->GetDefaultClass();
-		spawnParams.sName = "LAMLaser";
-		spawnParams.nFlags = (GetEntity()->GetFlags() | ENTITY_FLAG_NO_SAVE) & ~ENTITY_FLAG_CASTSHADOW;
+	SEntitySpawnParams params;
+	params.pClass = m_pEntitySystem->GetClassRegistry()->GetDefaultClass();
+	params.sName = "LAMLaser";
+	params.nFlags = parent ? (parent->GetFlags() | ENTITY_FLAG_NO_SAVE) & ~ENTITY_FLAG_CASTSHADOW
+		: ENTITY_FLAG_CLIENT_ONLY | ENTITY_FLAG_NO_SAVE | ENTITY_FLAG_NO_PROXIMITY;
+	IEntity* laser = m_pEntitySystem->SpawnEntity(params);
+	if (!laser)
+		return;
 
-		IEntity *pNewEntity =gEnv->pEntitySystem->SpawnEntity(spawnParams);
-		//assert(pNewEntity && "Laser entity could no be spawned!!");
+	m_pLaserEntityId = laser->GetId();
+	m_laserSlot = slot;
+	if (parent)
+		parent->AttachChild(laser);
 
-		if(pNewEntity)
-		{
-			pNewEntity->FreeSlot(0);
-			pNewEntity->FreeSlot(1);
-
-			m_pLaserEntityId = pNewEntity->GetId();
-
-			if(IEntity* pEntity = GetEntity())
-				pEntity->AttachChild(pNewEntity);
-
-			IEntityRenderProxy *pRenderProxy = (IEntityRenderProxy*)pNewEntity->GetProxy(ENTITY_PROXY_RENDER);
-			IRenderNode * pRenderNode = pRenderProxy?pRenderProxy->GetRenderNode():NULL;
-
-			if(pRenderNode)
-				pRenderNode->SetRndFlags(ERF_RENDER_ALWAYS,true);
-
-		}
-	}
+	if (auto* proxy = static_cast<IEntityRenderProxy*>(laser->GetProxy(ENTITY_PROXY_RENDER)))
+		if (IRenderNode* node = proxy->GetRenderNode())
+			node->SetRndFlags(ERF_RENDER_ALWAYS, true);
 }
 
 //-------------------------------------------------------------------------
@@ -521,6 +499,7 @@ void CLam::CreateLaserDot(const char *name, eGeometrySlot slot)
 	{
 		if (IParticleEmitter* emitter = entity->GetParticleEmitter(m_dotEffectSlot))
 		{
+			emitter->SetRndFlags(ERF_RENDER_ALWAYS, true);
 			emitter->SetViewDistUnlimited();
 			emitter->Hide(true); // Wait for the first hit.
 		}
@@ -530,15 +509,18 @@ void CLam::CreateLaserDot(const char *name, eGeometrySlot slot)
 //---------------------------------------------------------------------------
 void CLam::PostUpdate(float frameTime)
 {
-	if (IItem *pOwnerItem = m_pItemSystem->GetItem(GetParentId()))
-	{
-		CItem* pParentItem = (CItem *)pOwnerItem;
-		if(!pParentItem->IsOwnerFP() && pParentItem->IsSelected())
-			UpdateTPLaser(frameTime,pParentItem);
-		else if(pParentItem->IsOwnerFP())
-			UpdateFPLaser(frameTime,pParentItem);
-	}
+	CItem* parent = static_cast<CItem*>(m_pItemSystem->GetItem(GetParentId()));
+	if (!parent)
+		return;
 
+	const eGeometrySlot slot = parent->IsOwnerFP() ? eIGS_FirstPerson : eIGS_ThirdPerson;
+	if (m_pLaserEntityId && m_laserSlot != slot)
+		AttachLAMLaser(true, slot);
+
+	if (slot == eIGS_FirstPerson)
+		UpdateFPLaser(frameTime, parent);
+	else if (parent->IsSelected())
+		UpdateTPLaser(frameTime, parent);
 }
 
 //------------------------------------------------------------------
@@ -829,6 +811,12 @@ void CLam::UpdateTPLaser(float frameTime, CItem* parent)
 void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 {
 	IEntity* dot = m_laserActivated && m_dotEffectSlot >= 0 ? m_pEntitySystem->GetEntity(m_pLaserEntityId) : nullptr;
+	if (dot && parent->GetEntity()->IsHidden())
+	{
+		if (IParticleEmitter* emitter = dot->GetParticleEmitter(m_dotEffectSlot))
+			emitter->Hide(true);
+		dot = nullptr;
+	}
 	if (!dot && !m_lightActivated)
 		return;
 

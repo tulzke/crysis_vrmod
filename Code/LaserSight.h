@@ -20,12 +20,17 @@ namespace LaserSight
 		if (!emitter)
 			return;
 
-		emitter->Hide(!hit);
 		if (!hit)
+		{
+			emitter->Hide(true);
 			return;
+		}
 
-		// Keep the sprite just clear of the surface, even when the muzzle almost touches it.
-		const Vec3 position = hit->pt - direction * min(0.005f, hit->dist * 0.5f);
+		// A ray offset gives almost no clearance at grazing angles.
+		Vec3 normal = hit->n.GetNormalizedSafe(-direction);
+		if (normal.Dot(direction) > 0.f)
+			normal = -normal;
+		const Vec3 position = hit->pt + normal * min(0.005f, hit->dist * 0.5f);
 		float scale = clamp_tpl(hit->dist * 0.5f, 0.35f, 1.f);
 		const bool onWeapon = &entity == weapon.GetEntity();
 		CActor* owner = weapon.GetOwnerActor();
@@ -33,17 +38,13 @@ namespace LaserSight
 		if (params)
 			scale *= onWeapon ? params->viewFoVScale : max(0.3f, params->viewFoVScale);
 
-		const Vec3 size(scale, scale, scale);
+		const Matrix34 world = Matrix34::CreateScale(Vec3(scale, scale, scale), position);
 		if (onWeapon)
-		{
-			// The LAW owns the effect slot directly.
-			entity.SetSlotLocalTM(slot, entity.GetWorldTM().GetInverted() * Matrix34::CreateScale(size, position));
-		}
+			entity.SetSlotLocalTM(slot, entity.GetWorldTM().GetInverted() * world);
 		else
-		{
-			// LAM has a dedicated child entity.
-			entity.SetWorldTM(Matrix34::CreateTranslationMat(position));
-			entity.SetSlotLocalTM(slot, Matrix34::CreateScale(size));
-		}
+			entity.SetWorldTM(world);
+
+		if (emitter->GetRndFlags() & ERF_HIDDEN)
+			emitter->Hide(false);
 	}
 }

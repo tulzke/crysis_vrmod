@@ -181,7 +181,7 @@ protected:
 
 	virtual void SaveLastState();
 
-	void CreateLaserEntity();
+	void CreateLaserEntity(eGeometrySlot slot);
 	void DestroyLaserEntity();
 	void SetLaserGeometry(const char *name);
 	void CreateLaserDot(const char *name, eGeometrySlot slot);
@@ -201,6 +201,7 @@ private:
 
 	//Laser
 	bool		m_laserActivated;
+	eGeometrySlot m_laserSlot = eIGS_FirstPerson;
 	EntityId		m_pLaserEntityId;
 	int			m_dotEffectSlot;
 	int			m_laserEffectSlot;
