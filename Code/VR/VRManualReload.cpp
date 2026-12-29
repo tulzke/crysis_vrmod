@@ -1338,7 +1338,17 @@ void VRManager::PostProcessManualReload(CWeapon& weapon, ICharacterInstance& cha
 	const bool held = active && (m_manualReload.gesture == ReloadGesture::Bolt
 		|| m_manualReload.gesture == ReloadGesture::BoltRelease);
 	if (!held)
+	{
+		// Even the short DSG1 fire clip cycles the handle. Keep the recoil
+		// but leave the bolt closed until the player grabs it.
+		if (index == Dsg1Profile)
+		{
+			const int lever = FindReloadJoint(*skeleton, profile.boltJoints[0]);
+			if (lever >= 0)
+				skeleton->SetPostProcessQuat(lever, rig.boltJoints[0].closed);
+		}
 		return;
+	}
 	const float travel = m_manualReload.boltProgress;
 	const bool mirrored = m_manualReload.mirrorBolt;
 	const bool fist = m_manualReload.boltGrip != BoltGrip::Stock;

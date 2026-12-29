@@ -14,7 +14,9 @@ In the campaign, squeeze and hold Grip near your hip with either hand to draw a 
 
 Hold the trigger near the magazine pouch just above and to the left of the grenade. Bring the fresh magazine up into the weapon until it clicks into place.
 
-If the chamber is empty, hold the trigger near the charging handle, pull it all the way back and release. On the SMG, reach over the top of the gun. On the DSG1, reach for the handle on the right. A round already in the chamber stays there when you change magazines.
+If the chamber is empty, hold the trigger near the charging handle, pull it all the way back and release. On the SMG, reach over the top of the gun. A round already in the chamber stays there when you change magazines.
+
+**Cycle the DSG1 after every shot.** The left ammo number turns red and the trigger clicks until you chamber another round. Hold the trigger on your free hand near the bolt handle on the right, pull it all the way back and release. The number returns to its normal color when the bolt closes on a fresh round.
 
 ## Using cover
 

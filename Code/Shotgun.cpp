@@ -255,14 +255,7 @@ void CShotgun::ReachVRPumpRear()
 	if (pump.reachedRear)
 		return;
 	pump.reachedRear = true;
-	if (pump.spent)
-	{
-		// The shot already consumed this shell.
-		pump.spent = false;
-		RejectEffect();
-	}
-	else
-		EjectVRRound();
+	EjectVRRound();
 	m_pWeapon->SetVRChamberEmpty(true);
 }
 
@@ -412,10 +405,7 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 
 	MuzzleFlashEffect(true);
 	if (manual)
-	{
-		m_pWeapon->SetVRChamberEmpty(true);
-		m_pWeapon->GetVRPump().spent = true;
-	}
+		m_pWeapon->MarkVRChamberSpent();
 	else
 		RejectEffect();
 

@@ -583,6 +583,7 @@ void CWeapon::SerializeVRReload(TSerialize ser)
 		m_vrPump = SVRShotgunPump{};
 		m_vrMagazineSeated = true;
 		m_vrChamberEmpty = false;
+		m_vrSpentCase = false;
 		m_vrSlideLocked = false;
 	}
 	if (ser.BeginOptionalGroup("VRManualReload", !m_vrMagazineSeated || m_vrChamberEmpty))
@@ -596,11 +597,12 @@ void CWeapon::SerializeVRReload(TSerialize ser)
 		ser.Value("locked", m_vrSlideLocked);
 		ser.EndGroup();
 	}
-	if (ser.BeginOptionalGroup("VRShotgunPump", m_vrPump.position > 0.f || m_vrPump.spent || m_vrPump.reachedRear))
+	// Keep the original save key for spent cases, now shared with the DSG1.
+	if (ser.BeginOptionalGroup("VRShotgunPump", m_vrPump.position > 0.f || m_vrSpentCase || m_vrPump.reachedRear))
 	{
 		ser.Value("position", m_vrPump.position);
 		ser.Value("reachedRear", m_vrPump.reachedRear);
-		ser.Value("spent", m_vrPump.spent);
+		ser.Value("spent", m_vrSpentCase);
 		ser.EndGroup();
 	}
 }

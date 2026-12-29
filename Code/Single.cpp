@@ -888,7 +888,15 @@ bool CSingle::SeatVRMagazine(int returnedRounds)
 
 void CSingle::EjectVRRound()
 {
-	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->IsServer() || !m_pWeapon->HasVRChamberedRound(*this))
+	if (!m_pWeapon->UsesVRManualReload(this) || !m_pWeapon->IsServer())
+		return;
+	if (m_pWeapon->ExtractVRSpentCase())
+	{
+		// The shot already consumed this round. Only the casing remains.
+		RejectEffect();
+		return;
+	}
+	if (!m_pWeapon->HasVRChamberedRound(*this))
 		return;
 
 	const int rounds = GetAmmoCount() - 1;
@@ -903,7 +911,12 @@ void CSingle::FeedVRRound()
 {
 	// The weapon count already includes the round transferred to the chamber.
 	if (m_pWeapon->UsesVRManualReload(this) && m_pWeapon->IsServer() && m_pWeapon->HasVRMagazine() && GetAmmoCount() > 0)
+	{
 		m_pWeapon->SetVRChamberEmpty(false);
+		// The DSG1's fire interval includes the automatic bolt cycle.
+		if (m_pWeapon->GetEntity()->GetClass() == CItem::sDSG1Class)
+			m_next_shot = 0.f;
+	}
 }
 
 bool CSingle::CheckVRDryFire()
@@ -1528,8 +1541,9 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 		CrosshairAssistAiming(pos, dir, &rayhit);
 
 	const char *action = m_actions.fire_cock.c_str();
-	bool zoomedCock = m_fireparams.unzoomed_cock && m_pWeapon->IsZoomed() && (ammoCount != 1);
-	if (ammoCount == 1 || zoomedCock)
+	const bool manualBolt = m_pWeapon->GetEntity()->GetClass() == CItem::sDSG1Class && m_pWeapon->UsesVRManualReload(this);
+	const bool zoomedCock = !manualBolt && m_fireparams.unzoomed_cock && m_pWeapon->IsZoomed() && (ammoCount != 1);
+	if (manualBolt || ammoCount == 1 || zoomedCock)
 		action = m_actions.fire.c_str();
 
 	int flags = CItem::eIPAF_Default|CItem::eIPAF_RestartAnimation|CItem::eIPAF_CleanBlending;
@@ -1550,7 +1564,7 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 
 	//Check for fire+cocking anim
 	uint time = m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson);
-	if(time > 800)
+	if (!manualBolt && time > 800)
 	{
 		m_cocking = true;
 		m_pWeapon->GetScheduler()->TimerAction(time-100, CSchedulerAction<EndCockingAction>::Create(this), false);
@@ -1659,7 +1673,10 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	MuzzleFlashEffect(true);
   //SmokeEffect();  //Only when stop firing - for Sean
   DustEffect(pos);
-	RejectEffect();
+	if (manualBolt)
+		m_pWeapon->MarkVRChamberSpent();
+	else
+		RejectEffect();
   RecoilImpulse(pos, dir);
 
 	m_fired = true;

@@ -19,6 +19,7 @@ History:
 #endif
 
 
+#include <utility>
 #include <IItemSystem.h>
 #include <IWeapon.h>
 #include <IAgent.h>
@@ -37,7 +38,6 @@ struct SVRShotgunPump
 {
 	float position = 0.f; // 0 closed, 1 fully back
 	bool reachedRear = false;
-	bool spent = false;
 };
 
 class CProjectile;
@@ -201,6 +201,8 @@ public:
 	bool HasVRChamberedRound(const IFireMode& mode) const;
 	void SetVRMagazineSeated(bool seated) { m_vrMagazineSeated = seated; }
 	void SetVRChamberEmpty(bool empty) { m_vrChamberEmpty = empty; }
+	void MarkVRChamberSpent() { m_vrChamberEmpty = true; m_vrSpentCase = true; }
+	bool ExtractVRSpentCase() { return std::exchange(m_vrSpentCase, false); }
 	bool SetVRReserveAmmo(IEntityClass* ammo, int count);
 	void SetVRMagazineVisibility(ICharacterInstance& character, bool hide);
 	
@@ -783,6 +785,7 @@ private:
 	SVRShotgunPump m_vrPump;
 	bool m_vrMagazineSeated = true;
 	bool m_vrChamberEmpty = false;
+	bool m_vrSpentCase = false;
 	bool m_vrSlideLocked = false;
 	bool m_vrMagazineHidden = false;
 	Vec3 m_localOffHandGrabPosition = Vec3(ZERO);
