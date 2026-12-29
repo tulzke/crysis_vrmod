@@ -32,7 +32,7 @@ void CItem::OnVREquipmentChanged()
 {
 	const bool visible = IsVRPresentationVisible();
 	if (m_stats.selected && m_stats.fp && !m_stats.mounted)
-		DrawSlot(eIGS_FirstPerson, visible, true);
+		DrawSlot(eIGS_FirstPerson, visible, !IsOwnerFP());
 
 	for (TAccessoryMap::const_iterator it = m_accessories.begin(); it != m_accessories.end(); ++it)
 		if (CItem* accessory = static_cast<CItem*>(m_pItemSystem->GetItem(it->second)))
@@ -499,7 +499,8 @@ void CItem::SetViewMode(int mode)
 				flags |= ENTITY_FLAG_CASTSHADOW;
 
 			//GetEntity()->SetFlags(flags|ENTITY_FLAG_RECVSHADOW);
-			DrawSlot(eIGS_FirstPerson, true, !m_stats.mounted);
+			// Start in world depth. VRManager selects the near pass for unobstructed local equipment.
+			DrawSlot(eIGS_FirstPerson, true, !m_stats.mounted && !IsOwnerFP());
 		}
 		else
 			DrawSlot(eIGS_FirstPerson, false, false);

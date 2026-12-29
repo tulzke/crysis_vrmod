@@ -509,6 +509,22 @@ IGrabHandler *CActor::CreateGrabHanlder()
 }
 
 //------------------------------------------------------------------------
+static void AdjustVRPlayerCollider(const CActor& actor, pe_player_dimensions& dimensions, EStance stance)
+{
+	if (!actor.IsClient() || gEnv->bMultiplayer || stance == STANCE_SWIM || stance == STANCE_ZEROG
+		|| is_unused(dimensions.sizeCollider))
+		return;
+
+	// Narrow the player's footprint at cover without moving either end of the capsule.
+	constexpr float radius = 0.20f;
+	Vec3& size = dimensions.sizeCollider;
+	const float oldRadius = max(size.x, size.y);
+	size.x = min(size.x, radius);
+	size.y = min(size.y, radius);
+	if (!is_unused(dimensions.bUseCapsule) && dimensions.bUseCapsule)
+		size.z += oldRadius - max(size.x, size.y);
+}
+
 void CActor::Physicalize(EStance stance)
 {
 	//FIXME:this code is duplicated from scriptBind_Entity.cpp, there should be a function that fill a SEntityPhysicalizeParams struct from a script table.
@@ -573,6 +589,7 @@ void CActor::Physicalize(EStance stance)
 				playerDim.bUseCapsule = sInfo->useCapsule;
 			}
 
+			AdjustVRPlayerCollider(*this, playerDim, stance);
 			playerDim.headRadius = 0.0f;
 			playerDim.heightEye = 0.0f;
 
@@ -1449,6 +1466,7 @@ bool CActor::TrySetStance(EStance stance)
 		playerDim.maxUnproj = max(0.0f,sInfo->heightPivot);
 		playerDim.bUseCapsule = sInfo->useCapsule;
 
+		AdjustVRPlayerCollider(*this, playerDim, stance);
 		result = pPhysEnt->SetParams(&playerDim);
 	}
 

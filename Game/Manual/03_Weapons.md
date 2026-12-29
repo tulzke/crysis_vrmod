@@ -7,6 +7,16 @@ In the campaign, squeeze and hold Grip near your hip with either hand to draw a 
 
 *Note*: some weapons hide their arms in left-handed mode because their models are right-handed. The SOCOM supports either hand.
 
+## Using cover
+
+Lower your weapon onto a fence or move it sideways against the edge of a wall to brace it. Shots start at the muzzle, so keep the muzzle clear of cover. If you move a controller past a wall, pull it back until it lines up with your virtual hand.
+
+Your free hand slides along the weapon and its seated magazine without changing your aim. This also works when you hold a grenade in that hand. Squeeze Grip at the support point with an empty hand to hold the weapon with both hands.
+
+When you wield two pistols, their grips and barrels can touch. To cross them, lift one over the other.
+
+Under **VR Settings → Weapons**, you can switch **Weapon collision** and **Hand collision** on or off separately. Both start enabled. Walls still block your view of anything behind them with either setting off.
+
 ## Switching weapons
 You have three weapon slots. Pistols sit at your hip, standard weapons sit over your shoulders, and explosives share a slot you can reach at your chest or behind your back.
 
@@ -25,6 +35,8 @@ Weapons will generally be more accurate if you are crouching or lying prone or h
 
 ## Two handed weapon handling
 You can grab weapons with both hands to reduce spread and recoil. Bring your free hand close to the weapon's grab point, then press and hold Grip. You can support a SOCOM held in either hand. With one pistol drawn, Grip at your hip draws the second pistol if you have one.
+
+The FY71 turns with a little inertia. Holding it with both hands reduces the effect. Maximum Speed removes it while keeping your hand smoothing and aim stabilization settings.
 
 For a precise shot at range, aim close to the target, then hold the trigger on your support hand. The sights turn less than your hands, making fine adjustments easier. Fire with the hand on the main handle.
 
@@ -69,4 +81,6 @@ In Maximum Strength mode, the same swing launches the grenade 50% faster, with o
 Draw from the explosives slot and tap A/X in the slot to cycle to C4 if needed. Use your weapon hand's trigger to place C4. Away from the slot, press your weapon hand's A/X button to switch between the detonator and C4. With the detonator equipped, press trigger to detonate any placed C4.
 
 ## Melee attacks
-Stowing your weapon opens both hands. Squeeze Grip away from the slot to close your hand, then punch to perform a melee attack. You can adjust the velocity threshold in VR Settings.
+Look at a nearby target and swing forward. With your weapon stowed, squeeze Grip away from a slot to close your fist. With a gun drawn, swing the hand holding the handle. You can strike with either SOCOM when carrying two. A two-handed weapon counts as one strike. Pull back or slow down before swinging again. You can adjust the velocity threshold in VR Settings.
+
+In single player, Maximum Speed reduces recovery from 500 ms to 150 ms while suit energy is above 10%. Each fist recovers independently, so you can alternate punches.

@@ -449,6 +449,8 @@ struct SCVars
 	float vr_inventory_distance;
 	int vr_weapon_crosshair;
 	int vr_weapon_stabilization;
+	int vr_weapon_collision;
+	int vr_hand_collision;
 	int vr_vehicle_crosshair;
 	int vr_haptics_enabled;
 	float vr_haptics_strength;

@@ -18,7 +18,6 @@ namespace
 	constexpr float GrenadeGrabRadius = 0.17f;
 	constexpr float StillHandSpeed = 0.28f;
 	constexpr float FullThrowHandSpeed = 3.2f;
-	constexpr int GrenadeColliders = ent_static | ent_terrain | ent_rigid | ent_sleeping_rigid | ent_living;
 
 	COffHand* GetOffHand(CPlayer* player)
 	{
@@ -60,16 +59,7 @@ namespace
 
 	bool SweepGrenade(const Vec3& from, const Vec3& delta, float radius, IPhysicalEntity* skip, float& distance)
 	{
-		if (delta.len2() < 1e-8f)
-			return false;
-
-		primitives::sphere sphere;
-		sphere.center = from;
-		sphere.r = radius;
-		geom_contact* contact = nullptr;
-		distance = gEnv->pPhysicalWorld->PrimitiveWorldIntersection(sphere.type, &sphere, delta, GrenadeColliders,
-			&contact, 0, geom_colltype0 | geom_colltype_player, nullptr, nullptr, 0, &skip, skip ? 1 : 0);
-		return contact && distance > 0.f && distance <= delta.GetLength();
+		return VRPhysics::SweepSphere(from, delta, radius, &skip, skip ? 1 : 0, distance);
 	}
 
 	unsigned int PredictGrenadeArc(const Vec3& origin, Vec3 velocity, const SAmmoParams& ammo, float flightTime, IPhysicalEntity* skip,
@@ -342,12 +332,12 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 
 	const Vec3 handVelocity = SampleGrenadeHand(side);
 	Matrix34 hand = GetWorldControllerTransform(side);
-	const Vec3 grip = hand.GetTranslation();
+	Vec3 grip = hand.GetTranslation();
 	hand.SetTranslation(hand.TransformPoint(Vec3(0, 0.075f, 0)));
 	SampleGrenadeGripAnimation(1.f);
 	bool useMeshPivot = false;
 	m_grenadeHandMountValid = false;
-	CWeapon* weapon = player->GetWeapon(player->GetCurrentItemId());
+	CWeapon* weapon = GetGrenadeHandWeapon();
 	IEntity* weaponEntity = weapon ? weapon->GetEntity() : nullptr;
 	ICharacterInstance* arms = weaponEntity ? weaponEntity->GetCharacter(CItem::eIGS_FirstPerson) : nullptr;
 	ISkeletonPose* armPose = arms ? arms->GetISkeletonPose() : nullptr;
@@ -380,6 +370,16 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 				m_grenadeHandMountValid = true;
 			}
 		}
+	}
+	// Match the wrist IK for the fallback mesh and actual release. Leave
+	// tracked swing velocity untouched when the hand slides along the gun.
+	if (weaponEntity && m_handContact[side].valid)
+	{
+		const Matrix34& weaponTM = weaponEntity->GetWorldTM();
+		const Vec3 palm = weaponTM.GetInvertedFast().TransformPoint(grip);
+		const Vec3 offset = weaponTM.TransformVector(ResolvePalmContact(*weapon, side, palm, false) - palm);
+		grip += offset;
+		hand.AddTranslation(offset);
 	}
 	Vec3 origin = hand.GetTranslation();
 	IPhysicalEntity* ownerPhysics = player->GetEntity()->GetPhysics();
@@ -518,7 +518,7 @@ void VRManager::DetachGrenadeFromHand()
 	m_grenadeAttachmentSide = -1;
 }
 
-bool VRManager::AttachGrenadeToHand(IStatObj* model)
+CWeapon* VRManager::GetGrenadeHandWeapon() const
 {
 	CPlayer* player = GetLocalPlayer();
 	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
@@ -532,6 +532,12 @@ bool VRManager::AttachGrenadeToHand(IStatObj* model)
 		IItem* slave = weapon->GetDualWieldSlave();
 		weapon = slave ? static_cast<CWeapon*>(slave->GetIWeapon()) : nullptr;
 	}
+	return weapon;
+}
+
+bool VRManager::AttachGrenadeToHand(IStatObj* model)
+{
+	CWeapon* weapon = GetGrenadeHandWeapon();
 	ICharacterInstance* character = weapon ? weapon->GetEntity()->GetCharacter(CItem::eIGS_FirstPerson) : nullptr;
 	IAttachmentManager* attachments = character ? character->GetIAttachmentManager() : nullptr;
 	if (!attachments || !m_grenadeHandMountValid)
@@ -613,8 +619,7 @@ void VRManager::UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& 
 			entity->Hide(true);
 			return;
 		}
-		// Match the first-person hands, as for objects picked up by COffHand.
-		entity->SetSlotFlags(0, entity->GetSlotFlags(0) | ENTITY_SLOT_RENDER | ENTITY_SLOT_RENDER_NEAREST);
+		entity->SetSlotFlags(0, (entity->GetSlotFlags(0) | ENTITY_SLOT_RENDER) & ~ENTITY_SLOT_RENDER_NEAREST);
 		if (auto* proxy = static_cast<IEntityRenderProxy*>(entity->GetProxy(ENTITY_PROXY_RENDER)))
 		{
 			if (IRenderNode* node = proxy->GetRenderNode())

@@ -65,68 +65,58 @@ void CMelee::Update(float frameTime, uint frameId)
 {
 	FUNCTION_PROFILER( GetISystem(), PROFILE_GAME );
 
-	bool requireUpdate = false;
-	
-	if (m_attacking)
+	if (!m_attacking)
+		return;
+
+	if (m_delayTimer > 0.f)
+		m_delayTimer = max(0.f, m_delayTimer - frameTime);
+	else if (!m_attacked)
+		ResolveAttack();
+	m_pWeapon->RequireUpdate(eIUS_FireMode);
+}
+
+void CMelee::ResolveAttack()
+{
+	m_attacked = true;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
+	if(!pActor)
+		return;
+
+	Vec3 pos(ZERO);
+	Vec3 dir(ZERO);
+	IMovementController * pMC = pActor->GetMovementController();
+	if (!pMC)
+		return;
+
+	float strength = 1.0f;//pActor->GetActorStrength();
+	if (pActor->GetActorClass() == CPlayer::GetActorClassType())
 	{
-		requireUpdate = true;
-		if (m_delayTimer>0.0f)
+		CPlayer *pPlayer = (CPlayer *)pActor;
+		if (CNanoSuit *pSuit = pPlayer->GetNanoSuit())
 		{
-			m_delayTimer-=frameTime;
-			if (m_delayTimer<=0.0f)
-				m_delayTimer=0.0f;
-		}
-		else
-		{
-			if (!m_attacked)
+			ENanoMode curMode = pSuit->GetMode();
+			if (curMode == NANOMODE_STRENGTH)
 			{
-				m_attacked = true;
-
-				CActor *pActor = m_pWeapon->GetOwnerActor();
-				if(!pActor)
-					return;
-
-				Vec3 pos(ZERO);
-				Vec3 dir(ZERO);
-				IMovementController * pMC = pActor->GetMovementController();
-				if (!pMC)
-					return;
-
-				float strength = 1.0f;//pActor->GetActorStrength();
-				if (pActor->GetActorClass() == CPlayer::GetActorClassType())
-				{
-					CPlayer *pPlayer = (CPlayer *)pActor;
-					if (CNanoSuit *pSuit = pPlayer->GetNanoSuit())
-					{
-						ENanoMode curMode = pSuit->GetMode();
-						if (curMode == NANOMODE_STRENGTH)
-						{
-							strength = pActor->GetActorStrength();
-							strength = strength * (1.0f + 2.0f * pSuit->GetSlotValue(NANOSLOT_STRENGTH)* STRENGTH_MULT);
-							if(!pPlayer->IsPlayer() && g_pGameCVars->g_difficultyLevel < 4)
-								strength *= g_pGameCVars->g_AiSuitStrengthMeleeMult;
-						}
-					}
-				}
-
-				SMovementState info;
-				pMC->GetMovementState(info);
-				pos = info.eyePosition;
-				dir = info.eyeDirection;
-				if (!PerformRayTest(pos, dir, strength, false))
-					if(!PerformCylinderTest(pos, dir, strength, false))
-						ApplyCameraShake(false);
-
-				m_ignoredEntity = 0;
-				m_meleeScale = 1.0f;
-
-				m_pWeapon->RequestMeleeAttack(m_pWeapon->GetMeleeFireMode()==this, pos, dir, m_pWeapon->GetShootSeqN());
+				strength = pActor->GetActorStrength();
+				strength = strength * (1.0f + 2.0f * pSuit->GetSlotValue(NANOSLOT_STRENGTH)* STRENGTH_MULT);
+				if(!pPlayer->IsPlayer() && g_pGameCVars->g_difficultyLevel < 4)
+					strength *= g_pGameCVars->g_AiSuitStrengthMeleeMult;
 			}
 		}
 	}
 
-	if (requireUpdate)
-		m_pWeapon->RequireUpdate(eIUS_FireMode);
+	SMovementState info;
+	pMC->GetMovementState(info);
+	pos = info.eyePosition;
+	dir = info.eyeDirection;
+	if (!PerformRayTest(pos, dir, strength, false))
+		if(!PerformCylinderTest(pos, dir, strength, false))
+			ApplyCameraShake(false);
+
+	m_ignoredEntity = 0;
+	m_meleeScale = 1.0f;
+
+	m_pWeapon->RequestMeleeAttack(m_pWeapon->GetMeleeFireMode()==this, pos, dir, m_pWeapon->GetShootSeqN());
 }
 
 //------------------------------------------------------------------------
@@ -192,69 +182,82 @@ struct CMelee::StopAttackingAction
 
 void CMelee::StartFire()
 {
+	StartAttack(-1);
+}
+
+bool CMelee::StartAttack(int vrHand)
+{
 	if (!CanFire())
-		return;
+		return false;
 
-	//Prevent fists melee exploit 
-	if ((m_pWeapon->GetEntity()->GetClass() == CItem::sFistsClass) && m_pWeapon->IsBusy())
-		return;
+	const bool fists = m_pWeapon->GetEntity()->GetClass() == CItem::sFistsClass;
+	if (fists && m_pWeapon->IsBusy())
+		return false;
 
-	CActor* pOwner = m_pWeapon->GetOwnerActor();
-
-	if(pOwner)
+	CActor* owner = m_pWeapon->GetOwnerActor();
+	if (owner)
 	{
-		if(pOwner->GetStance()==STANCE_PRONE)
-			return;
+		if (owner->GetStance() == STANCE_PRONE)
+			return false;
+		if (SPlayerStats* stats = static_cast<SPlayerStats*>(owner->GetActorStats()))
+			if (stats->bLookingAtFriendlyAI)
+				return false;
+	}
 
-		if(SPlayerStats* stats = static_cast<SPlayerStats*>(pOwner->GetActorStats()))
-		{
-			if(stats->bLookingAtFriendlyAI)
-				return;
-		}
+	const bool isClient = owner && owner->IsClient();
+	const bool swing = vrHand >= 0 && vrHand < 2 && isClient && !gEnv->bMultiplayer;
+	CPlayer* player = owner && owner->GetActorClass() == CPlayer::GetActorClassType() ? static_cast<CPlayer*>(owner) : nullptr;
+	CNanoSuit* suit = player ? player->GetNanoSuit() : nullptr;
+	const bool fast = swing && suit && suit->GetMode() == NANOMODE_SPEED && suit->GetSuitEnergy() > NANOSUIT_ENERGY * 0.1f;
+	constexpr uint fastRecoveryMs = 150;
+	if (swing && fists)
+	{
+		// Both controllers share one Fists item. A fast punch must leave the other hand free.
+		const CTimeValue now = gEnv->pTimer->GetFrameStartTime();
+		const float remaining = (m_nextPunch[vrHand] - now).GetMilliSeconds();
+		if (remaining > 0.f && remaining <= fastRecoveryMs)
+			return false;
+		if (fast)
+			m_nextPunch[vrHand] = now + CTimeValue(fastRecoveryMs * 0.001f);
 	}
 
 	m_attacking = true;
 	m_attacked = false;
-	m_pWeapon->RequireUpdate(eIUS_FireMode);
+	if (!swing)
+		m_pWeapon->RequireUpdate(eIUS_FireMode);
 	m_pWeapon->ExitZoom();
-
-	bool isClient = pOwner?pOwner->IsClient():false;
 
 	if (g_pGameCVars->bt_end_melee && isClient)
 		g_pGame->GetBulletTime()->Activate(false);
+	if (player)
+		player->PlaySound(CPlayer::ESound_Melee);
 
-
-	float speedOverride = -1.0f;
-
-	if(CActor* pOwner = m_pWeapon->GetOwnerActor())
+	if (!fast || !fists)
 	{
-		CPlayer *pPlayer = (CPlayer *)pOwner;
-		if(CNanoSuit *pSuit = pPlayer->GetNanoSuit())
-		{
-			ENanoMode curMode = pSuit->GetMode();
-			if (curMode == NANOMODE_SPEED && pSuit->GetSuitEnergy() > NANOSUIT_ENERGY * 0.1f)
-				speedOverride = 1.5f;
-		}
-		
-		pPlayer->PlaySound(CPlayer::ESound_Melee);
+		m_pWeapon->SetBusy(true);
+		m_pWeapon->GetScheduler()->TimerAction(fast ? fastRecoveryMs : 500, CSchedulerAction<StopAttackingAction>::Create(this), true);
 	}
 
-	//m_pWeapon->PlayAction(m_meleeactions.attack.c_str(), 0, false, CItem::eIPAF_Default|CItem::eIPAF_CleanBlending, speedOverride);
-	m_pWeapon->SetBusy(true);
-	
 	m_beginPos = m_pWeapon->GetSlotHelperPos(CItem::eIGS_FirstPerson, m_meleeparams.helper.c_str(), true);
-	m_pWeapon->GetScheduler()->TimerAction(500, CSchedulerAction<StopAttackingAction>::Create(this), true);
-
-	m_delayTimer = m_meleeparams.delay;
-	
-	if (g_pGameCVars->dt_enable && m_delayTimer < g_pGameCVars->dt_time)
-		m_delayTimer = g_pGameCVars->dt_time;
-
-	m_durationTimer = m_meleeparams.duration;
+	if (!swing)
+	{
+		m_delayTimer = m_meleeparams.delay;
+		if (g_pGameCVars->dt_enable && m_delayTimer < g_pGameCVars->dt_time)
+			m_delayTimer = g_pGameCVars->dt_time;
+		m_durationTimer = m_meleeparams.duration;
+	}
 
 	m_pWeapon->OnMelee(m_pWeapon->GetOwnerId());
+	m_pWeapon->RequestStartMeleeAttack(m_pWeapon->GetMeleeFireMode() == this);
 
-	m_pWeapon->RequestStartMeleeAttack(m_pWeapon->GetMeleeFireMode()==this);
+	if (swing)
+	{
+		// The swing has already reached its target. An animation delay can outlast recovery.
+		ResolveAttack();
+		if (fast && fists)
+			m_attacking = false;
+	}
+	return true;
 }
 
 //------------------------------------------------------------------------

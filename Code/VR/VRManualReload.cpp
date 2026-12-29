@@ -525,7 +525,7 @@ IEntity* VRManager::PrepareReloadMagazineModel(EntityId& id, const char* mesh, c
 			entity->Hide(true);
 			return nullptr;
 		}
-		entity->SetSlotFlags(0, entity->GetSlotFlags(0) | ENTITY_SLOT_RENDER | ENTITY_SLOT_RENDER_NEAREST);
+		entity->SetSlotFlags(0, (entity->GetSlotFlags(0) | ENTITY_SLOT_RENDER) & ~ENTITY_SLOT_RENDER_NEAREST);
 		if (auto* proxy = static_cast<IEntityRenderProxy*>(entity->GetProxy(ENTITY_PROXY_RENDER)))
 			if (IRenderNode* node = proxy->GetRenderNode())
 			{
@@ -750,8 +750,11 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 
 	// The FP entity can still have last frame's transform. Measure both hands
 	// in the same tracking sample so locomotion cannot move the hand in the socket.
-	const Matrix34 weaponInPlayer = GetControllerWeaponTransform(support)
+	Matrix34 weaponInPlayer = GetWeaponGripInPlayer(*weapon, support)
 		* (support == main ? weapon->GetInverseGripTransform() : m_offHandToWeapon);
+	const Matrix34 base = GetBaseVRTransform(true);
+	const Vec3 correction = WeaponCollisionOffset(*weapon, base * weaponInPlayer);
+	weaponInPlayer.AddTranslation(base.GetInvertedFast().TransformVector(correction));
 	const Matrix34 controllerInWeapon = weaponInPlayer.GetInvertedFast() * GetControllerWeaponTransform(side);
 	const QuatT controllerWrist = weapon->CalcHandFromControllerInWeapon(side, controllerInWeapon);
 	const Vec3 hand = controllerInWeapon.GetTranslation();

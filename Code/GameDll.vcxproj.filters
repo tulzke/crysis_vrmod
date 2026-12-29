@@ -1953,6 +1953,9 @@
     <ClInclude Include="VR\VRMountedAim.h">
       <Filter>VR Mod</Filter>
     </ClInclude>
+    <ClInclude Include="VR\VRPhysics.h">
+      <Filter>VR Mod</Filter>
+    </ClInclude>
     <ClInclude Include="VR\OpenXRRuntime.h">
       <Filter>VR Mod</Filter>
     </ClInclude>

@@ -116,6 +116,7 @@ public:
 	virtual IWeapon *GetIWeapon() { return this; };
 
 	virtual void MeleeAttack();
+	bool TryMeleeAttack(int vrHand);
 	virtual bool CanMeleeAttack() const;
 	virtual IFireMode *GetMeleeFireMode() const { return m_melee; };
 

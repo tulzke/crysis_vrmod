@@ -231,6 +231,7 @@ void VRManager::AwaitFrame()
 	gXR->AwaitFrame();
 	// Vehicle updates can reattach the weapon after input. Refresh once for both eyes.
 	SyncMountedGunPose();
+	UpdateFirstPersonDepth();
 	const bool active = gVRRenderer->AreBinocularsActive() && gXR->ArePosesValid();
 	if (active && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
 		UpdateBinocularProjection();
@@ -478,6 +479,7 @@ void VRManager::ModifyViewCamera(int eye, CCamera& cam)
 	}
 	float vertFov = atanf(verticalFov) * 2;
 	Vec2i renderSize = GetRenderSize();
+	// DRAW_NEAREST_MIN is for the short weapon pass. Using it for the world loses depth precision on distant terrain.
 	cam.SetFrustum(renderSize.x, renderSize.y, vertFov, cam.GetNearPlane(), cam.GetFarPlane());
 
 	if (g_pGameCVars->vr_enable_frustum_tweaks)
@@ -583,28 +585,13 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 
 	if (IsWeaponHeldOnlyByOffHand(weapon->GetEntityId()))
 	{
-		Matrix34 trackedTransform = GetOffHandWeaponTransform();
+		Matrix34 trackedTransform = GetOffHandWeaponTransform(*weapon, true);
 		weaponPosition = trackedTransform.GetTranslation();
 		weaponAngles = Ang3(trackedTransform);
 		return;
 	}
 
-	Matrix34 adjustedControllerTransform;
-	if (m_offHandWeapon == weapon->GetEntityId())
-	{
-		const Matrix34 grip = m_stabilizedGrip.valid
-			? Matrix34(QuatT(m_stabilizedGrip.rotation, m_stabilizedGrip.position))
-			: GetTwoHandGripInStage(*weapon, weaponHand);
-		adjustedControllerTransform = GetBaseVRTransform(true) * StageToPlayer(grip);
-		if (weapon->GetEntity()->GetClass() != CItem::sSOCOMClass && weapon->GetTwoHandYawOffset() != 0)
-		{
-			float dir = weaponHand == 1 ? 1 : -1;
-			adjustedControllerTransform = adjustedControllerTransform * Matrix34::CreateRotationY(dir * weapon->GetTwoHandYawOffset() * gf_PI / 180.f);
-		}
-	}
-	else
-		adjustedControllerTransform = GetWorldControllerWeaponTransform(weaponHand);
-
+	const Matrix34 adjustedControllerTransform = GetBaseVRTransform(true) * GetWeaponGripInPlayer(*weapon, weaponHand);
 	Matrix34 inverseWeaponGripTransform = weapon->GetInverseGripTransform();
 	Matrix34 trackedTransform = adjustedControllerTransform * inverseWeaponGripTransform;
 	weaponPosition = trackedTransform.GetTranslation();
@@ -627,6 +614,7 @@ void VRManager::ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& 
 	}
 
 	m_smoothedWeaponAngles = weaponAngles;
+	weaponPosition += WeaponCollisionOffset(*weapon, Matrix34::CreateRotationXYZ(weaponAngles, weaponPosition), true);
 }
 
 Matrix34 VRManager::StageToPlayer(const Matrix34& pose) const
@@ -642,16 +630,379 @@ Matrix34 VRManager::GetControllerTransform(int side)
 	return StageToPlayer(gXR->GetInput()->GetControllerTransform(side));
 }
 
+namespace
+{
+	bool CanCollideWithWorld(CPlayer* player)
+	{
+		return player && gEnv->pPhysicalWorld && gXR->ArePosesValid()
+			&& !gEnv->pSystem->IsSerializingFile() && !g_pGame->GetMenu()->IsLoadingScreenActive()
+			&& !g_pGame->GetMenu()->IsMenuActive() && !player->IsThirdPerson()
+			&& !g_pGame->GetIGameFramework()->GetIViewSystem()->IsPlayingCutScene()
+			&& player->CanUseVRWeaponSlots();
+	}
+
+	// Start inside the player's collider. A tracked head or shoulder can be beyond the wall.
+	Vec3 ReachOrigin(const Matrix34& base)
+	{
+		return base.GetTranslation() + Vec3(0, 0, max(0.15f, gXR->GetHmdTransform().GetTranslation().z - 0.22f));
+	}
+
+	int GetReachSkipEntities(CPlayer& player, IEntity* item, IPhysicalEntity* (&skip)[3])
+	{
+		// The living collider and the skeleton used for hit detection can be separate bodies.
+		IEntity* owner = player.GetEntity();
+		IPhysicalEntity* body = owner->GetPhysics();
+		ICharacterInstance* character = owner->GetCharacter(0);
+		ISkeletonPose* pose = character ? character->GetISkeletonPose() : nullptr;
+		IPhysicalEntity* skeleton = pose ? pose->GetCharacterPhysics() : nullptr;
+		IPhysicalEntity* held = item ? item->GetPhysics() : nullptr;
+		int count = 0;
+		if (body)
+			skip[count++] = body;
+		if (skeleton && skeleton != body)
+			skip[count++] = skeleton;
+		if (held && held != body && held != skeleton)
+			skip[count++] = held;
+		return count;
+	}
+
+	VRPhysics::WeaponShape LocalWeaponShape(CWeapon& weapon)
+	{
+		VRPhysics::WeaponShape shape;
+		shape.grip = weapon.GetInverseGripTransform().GetInvertedFast().GetTranslation();
+		shape.tip = weapon.GetSlotHelperPos(CItem::eIGS_FirstPerson, "weapon_term", false);
+		const Vec3 barrel = shape.tip - shape.grip;
+		if (shape.tip.IsZero() || barrel.y <= 0.f || barrel.len2() >= sqr(2.f))
+		{
+			shape.tip = shape.rear = shape.grip;
+			return shape;
+		}
+		// Follow the bore. The stock and suppressor have no common end helpers.
+		shape.rear = shape.tip;
+		shape.rear.y = shape.grip.y - (barrel.y > 0.32f ? 0.24f : 0.f);
+		if (weapon.IsSilencerAttached())
+			shape.tip.y += 0.15f;
+		return shape;
+	}
+
+	Vec3 SlidePastMagazine(CWeapon& weapon, const Vec3& previous, const Vec3& target, float radius, int side)
+	{
+		if (!weapon.HasVRMagazine())
+			return target;
+		ICharacterInstance* character = weapon.GetEntity()->GetCharacter(CItem::eIGS_FirstPerson);
+		ISkeletonPose* pose = character ? character->GetISkeletonPose() : nullptr;
+		if (!pose)
+			return target;
+
+		// The SOCOM magazine is part of the skinned mesh, including on the left rig.
+		if (weapon.GetEntity()->GetClass() == CItem::sSOCOMClass)
+		{
+			const int bottom = pose->GetJointIDByName("Magazine_Base");
+			const int top = pose->GetJointIDByName("Magazine_Top");
+			if (bottom >= 0 && top >= 0)
+			{
+				const Lineseg axis(pose->GetAbsJointByID(bottom).t, pose->GetAbsJointByID(top).t);
+				if ((axis.end - axis.start).len2() > 1e-6f)
+					return VRPhysics::SlidePalm(previous, target, axis, radius + 0.02f, side);
+			}
+			return target;
+		}
+
+		// Use the same animated socket and geometry as manual magazine extraction.
+		IAttachmentManager* attachments = character->GetIAttachmentManager();
+		IAttachment* magazine = attachments ? attachments->GetInterfaceByName("magazine") : nullptr;
+		if (!magazine || magazine->IsAttachmentHidden())
+			return target;
+		IAttachmentObject* binding = magazine->GetIAttachmentObject();
+		IStatObj* mesh = binding ? binding->GetIStatObj() : nullptr;
+		if (!mesh || mesh->IsDefaultObject())
+			return target;
+		const int joint = pose->GetJointIDByName("magazine");
+		const QuatT socket = joint >= 0 ? pose->GetAbsJointByID(joint) * magazine->GetAttRelativeDefault()
+			: magazine->GetAttModelRelative();
+		return VRPhysics::SlidePalmBox(previous, target, socket, mesh->GetAABB(), radius);
+	}
+}
+
+Vec3 VRManager::ResolvePalmContact(CWeapon& weapon, int side, const Vec3& desired, bool record)
+{
+	auto& contact = m_handContact[side];
+	const auto type = weapon.GetEntity()->GetClass();
+	if (!contact.valid || !g_pGameCVars->vr_hand_collision || type == CItem::sFistsClass
+		|| type == CItem::sOffHandClass || type == CItem::sBinocularsClass)
+	{
+		if (record)
+			contact.weapon = 0;
+		return desired;
+	}
+
+	const auto shape = LocalWeaponShape(weapon);
+	const Vec3 previous = contact.weapon == weapon.GetEntityId() ? contact.palmInWeapon : desired;
+	const float radius = IsHoldingGrenade(side) ? VRPhysics::PalmRadius : 0.055f;
+	Vec3 reached = desired;
+	if ((shape.tip - shape.rear).len2() > 1e-6f)
+		reached = VRPhysics::SlidePalm(previous, reached, Lineseg(shape.rear, shape.tip), radius + 0.045f, side);
+	reached = VRPhysics::SlidePalm(previous, reached, Lineseg(shape.grip, shape.grip + Vec3(0, 0, 0.06f)), radius + 0.035f, side);
+	reached = SlidePastMagazine(weapon, previous, reached, radius, side);
+	// Grenade input predicts the release point. Only the displayed wrist advances the history.
+	if (record)
+	{
+		contact.weapon = weapon.GetEntityId();
+		contact.palmInWeapon = reached;
+	}
+	return reached;
+}
+
+void VRManager::UpdateFirstPersonDepth()
+{
+	CPlayer* player = GetLocalPlayer();
+	if (!CanCollideWithWorld(player) || gVRRenderer->AreBinocularsActive() || !gVRRenderer->ShouldRenderVR())
+		return;
+
+	CWeapon* weapon = player->GetWeapon(player->GetCurrentItemId());
+	if (!weapon || weapon->IsMounted() || weapon->GetOwnerActor() != player)
+		return;
+
+	// The first-person weapon slot and the standalone props all use slot zero.
+	constexpr int slot = CItem::eIGS_FirstPerson;
+	static_assert(slot == 0);
+	auto visible = [&](IEntity* entity)
+	{
+		return entity && !entity->IsHidden() && (entity->GetSlotFlags(slot) & ENTITY_SLOT_RENDER);
+	};
+	auto setNear = [&](IEntity* entity, bool useNear)
+	{
+		const uint32 flags = entity->GetSlotFlags(slot);
+		const uint32 target = useNear ? flags | ENTITY_SLOT_RENDER_NEAREST : flags & ~ENTITY_SLOT_RENDER_NEAREST;
+		if (target != flags)
+			entity->SetSlotFlags(slot, target);
+	};
+
+	// A world-aligned box around a rotated rifle includes empty space beside
+	// the barrel. Test the actual lines of sight from the shared eye centre.
+	const Vec3 head = GetBaseVRTransform(true).TransformPoint(
+		(GetEyeTransform(0).GetTranslation() + GetEyeTransform(1).GetTranslation()) * 0.5f);
+	IPhysicalEntity* skip[3];
+	const int count = GetReachSkipEntities(*player, weapon->GetEntity(), skip);
+	auto blocked = [&](IEntity* entity, const Vec3& start, const Vec3& end)
+	{
+		// Stay inside the 5 cm barrel clearance when resting on a ledge.
+		const float radius = (entity->GetSlotFlags(slot) & ENTITY_SLOT_RENDER_NEAREST) ? 0.03f : 0.04f;
+		float distance;
+		return VRPhysics::SweepSphere(start, end - start, radius, skip, count, distance);
+	};
+	auto weaponBlocked = [&](CWeapon& gun)
+	{
+		IEntity* entity = gun.GetEntity();
+		const Matrix34& world = entity->GetWorldTM();
+		const VRPhysics::WeaponShape shape = LocalWeaponShape(gun);
+		const Vec3 grip = world.TransformPoint(shape.grip);
+		if (blocked(entity, head, grip))
+			return true;
+		if (shape.tip != shape.rear)
+		{
+			// A narrow post can cross the barrel between the two sight lines.
+			const Vec3 tip = world.TransformPoint(shape.tip);
+			const Vec3 rear = world.TransformPoint(shape.rear);
+			if (blocked(entity, head, tip) || blocked(entity, head, rear) || blocked(entity, rear, tip))
+				return true;
+		}
+
+		// A free hand may be well away from the gun, including during reload.
+		ICharacterInstance* rig = entity->GetCharacter(slot);
+		ISkeletonPose* pose = rig ? rig->GetISkeletonPose() : nullptr;
+		if (pose)
+		{
+			const Matrix34& model = entity->GetSlotWorldTM(slot);
+			for (const char* name : { "hand_L", "hand_R" })
+			{
+				const int joint = pose->GetJointIDByName(name);
+				if (joint >= 0 && blocked(entity, head, model.TransformPoint(pose->GetAbsJointByID(joint).t)))
+					return true;
+			}
+		}
+		return false;
+	};
+	CWeapon* guns[] = { weapon, player->GetWeapon(weapon->GetDualWieldSlaveId()) };
+	bool clear = true;
+	for (CWeapon*& gun : guns)
+	{
+		if (!gun || !visible(gun->GetEntity()))
+			gun = nullptr;
+		else if (clear && weaponBlocked(*gun))
+			clear = false;
+	}
+
+	// Keep held models in the same pass as the hands. A pouch against cover
+	// must never switch the rifle or the other pistol to world depth.
+	auto propClear = [&](IEntity* entity)
+	{
+		IStatObj* mesh = entity->GetStatObj(slot);
+		return mesh && !blocked(entity, head, entity->GetSlotWorldTM(slot).TransformPoint(mesh->GetAABB().GetCenter()));
+	};
+	IEntity* grenade = gEnv->pEntitySystem->GetEntity(m_grenadeModel);
+	IEntity* held[] = { gEnv->pEntitySystem->GetEntity(m_reloadMagazineModel), m_grenadeHand >= 0 ? grenade : nullptr };
+	IEntity* belt[] = { gEnv->pEntitySystem->GetEntity(m_reloadPouchModel), m_grenadeHand < 0 ? grenade : nullptr };
+	for (IEntity* part : held)
+		if (visible(part))
+			clear = clear && propClear(part);
+	for (CWeapon* gun : guns)
+		if (gun)
+			setNear(gun->GetEntity(), clear);
+	for (IEntity* part : held)
+		if (visible(part))
+			setNear(part, clear);
+	for (IEntity* part : belt)
+		if (visible(part))
+			setNear(part, clear && propClear(part));
+}
+
+void VRManager::UpdateHandCollisions(CPlayer* player)
+{
+	m_handOffset[0].zero();
+	m_handOffset[1].zero();
+	const bool active = CanCollideWithWorld(player);
+	const double now = gXR->GetNextFrameDisplayTime() * 1e-9;
+	const Matrix34 base = active ? GetBaseVRTransform(true) : Matrix34(IDENTITY);
+	const bool reset = !active || now < m_contactTime || now - m_contactTime > 0.25
+		|| (base.GetTranslation() - m_contactBase).len2() > sqr(1.f);
+	m_contactTime = now;
+	m_contactBase = base.GetTranslation();
+	// Weapon slots are master/slave, independent of which hand holds each gun.
+	if (reset || !g_pGameCVars->vr_weapon_collision)
+		for (auto& weapon : m_weaponContact)
+			weapon = WeaponContact{};
+	for (int side = 0; side < 2; ++side)
+	{
+		if (reset || !g_pGameCVars->vr_hand_collision || !gXR->GetInput()->HasControllerPose(side))
+			m_handContact[side] = HandContact{};
+	}
+	if (!active || !g_pGameCVars->vr_hand_collision)
+		return;
+
+	CWeapon* offHand = player->GetWeaponByClass(CItem::sOffHandClass);
+	const EntityId heldId = offHand ? offHand->GetHeldEntityId() : 0;
+	IEntity* held = heldId ? gEnv->pEntitySystem->GetEntity(heldId) : nullptr;
+	IPhysicalEntity* skip[3];
+	const int count = GetReachSkipEntities(*player, held, skip);
+
+	// Share the correction between IK, pickups, grenade release and manual reload.
+	// Keep raw tracking intact for gestures, velocities and the two-hand aiming axis.
+	const Matrix34 toPlayer = base.GetInvertedFast();
+	const Vec3 from = ReachOrigin(base);
+	for (int side = 0; side < 2; ++side)
+	{
+		if (!gXR->GetInput()->HasControllerPose(side))
+			continue;
+		const Vec3 hand = base.TransformPoint(GetControllerTransform(side).GetTranslation());
+		auto& contact = m_handContact[side];
+		contact.world = VRPhysics::Reach(contact.valid ? contact.world : from, hand, VRPhysics::PalmRadius, skip, count);
+		contact.valid = true;
+		m_handOffset[side] = toPlayer.TransformVector(contact.world - hand);
+	}
+}
+
+Vec3 VRManager::WeaponCollisionOffset(CWeapon& weapon, const Matrix34& pose, bool record)
+{
+	CPlayer* player = GetLocalPlayer();
+	IEntity* entity = weapon.GetEntity();
+	if (!g_pGameCVars->vr_weapon_collision || !CanCollideWithWorld(player) || weapon.GetOwnerActor() != player
+		|| weapon.IsMounted() || entity->GetClass() == CItem::sFistsClass || entity->GetClass() == CItem::sOffHandClass
+		|| entity->GetClass() == CItem::sBinocularsClass)
+		return Vec3(ZERO);
+
+	IPhysicalEntity* skip[3];
+	const int count = GetReachSkipEntities(*player, entity, skip);
+
+	auto& contact = m_weaponContact[weapon.IsDualWieldSlave() ? 1 : 0];
+	VRPhysics::WeaponShape shape = LocalWeaponShape(weapon);
+	shape.grip = pose.TransformPoint(shape.grip);
+	shape.rear = pose.TransformPoint(shape.rear);
+	shape.tip = pose.TransformPoint(shape.tip);
+	const Vec3 grip = shape.grip;
+	if (contact.id == weapon.GetEntityId() && m_contactTime - contact.time < 0.25)
+	{
+		shape.Translate(VRPhysics::MoveWeapon(contact.shape, shape, skip, count));
+	}
+	else
+	{
+		// Only seed from the body on equip or after a tracking discontinuity.
+		const Vec3 from = ReachOrigin(GetBaseVRTransform(true));
+		shape.Translate(VRPhysics::Reach(from, grip, VRPhysics::PalmRadius, skip, count) - grip);
+		shape.Translate(VRPhysics::Reach(shape.grip, shape.rear, VRPhysics::BarrelRadius, skip, count) - shape.rear);
+		shape.Translate(VRPhysics::Reach(shape.grip, shape.tip, VRPhysics::BarrelRadius, skip, count) - shape.tip);
+	}
+	// Input can preview a reload or a regrip before the FP pose is committed.
+	if (record)
+		contact = { weapon.GetEntityId(), shape, m_contactTime };
+	return shape.grip - grip;
+}
+
+void VRManager::ModifyWeaponPositions(CPlayer* player, SPlayerStats& stats)
+{
+	const WeaponContact previous[] = { m_weaponContact[0], m_weaponContact[1] };
+	ModifyWeaponPosition(player, stats.FPWeaponAngles, stats.FPWeaponPos, false);
+	ModifyWeaponPosition(player, stats.FPSecWeaponAngles, stats.FPSecWeaponPos, true);
+
+	// A single drawn slave can also supply the primary pose. Only resolve a pair
+	// when both independent pistols supplied their own poses this frame.
+	auto& a = m_weaponContact[0];
+	auto& b = m_weaponContact[1];
+	if (!a.id || !b.id || a.id == b.id || a.time != m_contactTime || b.time != m_contactTime
+		|| !g_pGameCVars->vr_weapon_collision || !CanCollideWithWorld(player) || IsWeaponMenuActive())
+		return;
+	const int side = GetPistolHand(a.id);
+	if (side < 0 || GetPistolHand(b.id) != 1 - side)
+		return;
+
+	auto start = [&](int slot)
+	{
+		const auto& last = previous[slot];
+		const auto& current = m_weaponContact[slot];
+		return last.id == current.id && m_contactTime - last.time < 0.25 ? last.shape : current.shape;
+	};
+	const auto fromA = start(0), fromB = start(1);
+	const Vec3 outward = GetBaseVRTransform(true).GetColumn0() * (side ? 1.f : -1.f);
+	for (int pass = 0; pass < 3; ++pass)
+	{
+		Vec3 moveA, moveB;
+		if (!VRPhysics::PistolContact(fromA, a.shape, fromB, b.shape, outward, moveA, moveB))
+			break;
+		auto move = [&](WeaponContact& contact, Vec3& position, Vec3 offset)
+		{
+			if (offset.IsZero())
+				return Vec3(ZERO);
+			IPhysicalEntity* skip[3];
+			const int count = GetReachSkipEntities(*player, gEnv->pEntitySystem->GetEntity(contact.id), skip);
+			auto target = contact.shape;
+			target.Translate(offset);
+			const Vec3 blocked = VRPhysics::MoveWeapon(contact.shape, target, skip, count);
+			offset += blocked;
+			contact.shape.Translate(offset);
+			position += offset;
+			return blocked;
+		};
+		// If a wall prevents one pistol from yielding, carry that part of
+		// the separation over to the other pistol.
+		const Vec3 blockedA = move(a, stats.FPWeaponPos, moveA);
+		const Vec3 blockedB = move(b, stats.FPSecWeaponPos, moveB + blockedA);
+		move(a, stats.FPWeaponPos, blockedB);
+	}
+}
+
 Matrix34 VRManager::GetWorldControllerTransform(int side)
 {
 	Matrix34 controllerTransform = GetControllerTransform(side);
+	controllerTransform.AddTranslation(m_handOffset[clamp_tpl(side, 0, 1)]);
 	Matrix34 baseTransform = GetBaseVRTransform(true);
 	return baseTransform * controllerTransform;
 }
 
 Matrix34 VRManager::GetControllerWeaponTransform(int side)
 {
-	return StageToPlayer(gXR->GetInput()->GetControllerWeaponTransform(side));
+	Matrix34 grip = StageToPlayer(gXR->GetInput()->GetControllerWeaponTransform(side));
+	grip.AddTranslation(m_handOffset[clamp_tpl(side, 0, 1)]);
+	return grip;
 }
 
 Matrix34 VRManager::GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand) const
@@ -677,6 +1028,58 @@ Matrix34 VRManager::GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand)
 	Matrix33 correction = Matrix33::CreateRotationX(-gf_PI/2) * Matrix33::CreateRotationY(-gf_PI/2);
 
 	return mainHandTransform * correction;
+}
+
+void VRManager::UpdateWeaponInertia(CPlayer* player)
+{
+	CWeapon* weapon = player && m_grippedWeapon && player->GetCurrentItemId() == m_grippedWeapon
+		? player->GetWeapon(m_grippedWeapon) : nullptr;
+	const CNanoSuit* suit = player ? player->GetNanoSuit() : nullptr;
+	const int hand = GetHandSide(m_mainHandReleased ? OFF_HAND : WEAPON_HAND);
+	const bool twoHands = !m_mainHandReleased && m_offHandWeapon == m_grippedWeapon;
+	OpenXRInput* input = gXR->GetInput();
+	auto& grip = m_weaponInertia;
+	if (!weapon || strcmp(weapon->GetEntity()->GetClass()->GetName(), "FY71") != 0
+		|| weapon->IsModifying() || weapon->IsMounted() || (suit && suit->GetMode() == NANOMODE_SPEED)
+		|| !gXR->ArePosesValid() || !input->HasControllerPose(hand) || (twoHands && !input->HasControllerPose(1 - hand)))
+	{
+		grip.valid = false;
+		return;
+	}
+
+	// Sample once before reload and rendering. Only rotation trails the physical grip.
+	if (grip.weapon != m_grippedWeapon || grip.hand != hand || grip.twoHands != twoHands)
+		grip.valid = false;
+	grip.weapon = m_grippedWeapon;
+	grip.hand = hand;
+	grip.twoHands = twoHands;
+	const QuatT target(twoHands ? GetTwoHandGripInStage(*weapon, hand) : input->GetControllerWeaponTransform(hand));
+	const float responseSeconds = twoHands ? 0.020f : 0.040f;
+	grip.Update(target.q, target.t, gEnv->pTimer->GetRealFrameTime(), 1.f / responseSeconds, 0.f, 0.f, 0.f, 0.f);
+}
+
+Matrix34 VRManager::GetWeaponGripInStage(const CWeapon& weapon, int hand, bool twoHands) const
+{
+	const auto& grip = m_weaponInertia;
+	if (grip.valid && grip.weapon == weapon.GetEntityId() && grip.hand == hand && grip.twoHands == twoHands)
+		return Matrix34(QuatT(grip.rotation, grip.position));
+	return twoHands ? GetTwoHandGripInStage(weapon, hand) : gXR->GetInput()->GetControllerWeaponTransform(hand);
+}
+
+Matrix34 VRManager::GetWeaponGripInPlayer(const CWeapon& weapon, int hand) const
+{
+	const bool twoHands = !m_mainHandReleased && m_offHandWeapon == weapon.GetEntityId();
+	const Matrix34 grip = twoHands && m_stabilizedGrip.valid
+		? Matrix34(QuatT(m_stabilizedGrip.rotation, m_stabilizedGrip.position))
+		: GetWeaponGripInStage(weapon, hand, twoHands);
+	Matrix34 pose = StageToPlayer(grip);
+	pose.AddTranslation(m_handOffset[clamp_tpl(hand, 0, 1)]);
+	if (twoHands && weapon.GetEntity()->GetClass() != CItem::sSOCOMClass && weapon.GetTwoHandYawOffset() != 0)
+	{
+		const float dir = hand == 1 ? 1.f : -1.f;
+		pose = pose * Matrix34::CreateRotationY(dir * DEG2RAD(weapon.GetTwoHandYawOffset()));
+	}
+	return pose;
 }
 
 void VRManager::StabilizedGrip::Track(const QuatT& grip, float dt, float smoothingMs, float sensitivity, float radius)
@@ -760,7 +1163,7 @@ int VRManager::UpdateWeaponStabilization(const bool (&triggerDown)[2])
 	}
 
 	// Sample once per input update, even if both first-person slots render the same SOCOM.
-	const QuatT grip(GetTwoHandGripInStage(*weapon, 1 - support));
+	const QuatT grip(GetWeaponGripInStage(*weapon, 1 - support, true));
 	return StabilizeGrip(grip, support, triggerDown[support]);
 }
 
@@ -1225,6 +1628,7 @@ bool VRManager::RecalibrateView()
 		return false;
 
 	m_binocularView.valid = false;
+	m_weaponInertia.valid = false;
 	ResetWeaponStabilization();
 	Matrix34 hmdTransform = Matrix34(gXR->GetHmdTransform());
 
@@ -1475,6 +1879,9 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	const bool handDetached = mounted ? !HasMountedGrip(side)
 		: pointing || IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
 	QuatT reloadWrist;
+	const bool reloading = !mounted && GetManualReloadWrist(*weapon, side, reloadWrist);
+	if (mounted || reloading || pointing || !handDetached)
+		m_handContact[side].weapon = 0;
 	if (mounted)
 	{
 		// Only the held wrist and fingers come from the gun animation.
@@ -1483,16 +1890,20 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		// Seed the elbow bend in the seat frame, independent of gun elevation.
 		shoulderJoint.q = Quat(weaponTM).GetInverted() * Quat(m_mountedGun.view) * shoulderJoint.q;
 	}
-	else if (GetManualReloadWrist(*weapon, side, reloadWrist))
+	else if (reloading)
 	{
 		shoulderJoint.q = reloadWrist.q * target.q.GetInverted() * shoulderJoint.q;
 		target = reloadWrist;
 	}
 	else if (handDetached || isOffHandClass)
 	{
-		// hand is detached from weapon, so position it towards the controller, instead
+		// Only change the free palm's IK target. The tracked grip and aim are independent
+		// of this correction, and the reload and support poses own their contact points.
 		Quat origHandRot = target.q;
-		target = weapon->CalcHandFromControllerInWeapon(side);
+		Matrix34 palm = weaponTM.GetInvertedFast() * GetWorldControllerWeaponTransform(side);
+		if (!pointing)
+			palm.SetTranslation(ResolvePalmContact(*weapon, side, palm.GetTranslation(), true));
+		target = weapon->CalcHandFromControllerInWeapon(side, palm);
 		Quat rotDiff = target.q * origHandRot.GetInverted();
 		shoulderJoint.q = rotDiff * shoulderJoint.q;
 	}
@@ -1693,10 +2104,13 @@ float VRManager::GetFistGripAmount(int side)
 	return gXR->GetInput()->GetSqueezeAmount(side);
 }
 
-Matrix34 VRManager::GetOffHandWeaponTransform()
+Matrix34 VRManager::GetOffHandWeaponTransform(CWeapon& weapon, bool record)
 {
 	const int pistolSupportHand = GetPistolSupportHand();
-	return GetWorldControllerWeaponTransform(pistolSupportHand >= 0 ? pistolSupportHand : GetHandSide(OFF_HAND)) * m_offHandToWeapon;
+	const int hand = pistolSupportHand >= 0 ? pistolSupportHand : GetHandSide(OFF_HAND);
+	Matrix34 pose = GetBaseVRTransform(true) * GetWeaponGripInPlayer(weapon, hand) * m_offHandToWeapon;
+	pose.AddTranslation(WeaponCollisionOffset(weapon, pose, record));
+	return pose;
 }
 
 static void SetTwoHandStability(CWeapon& weapon, bool enabled)
@@ -1747,6 +2161,9 @@ CWeapon* VRManager::GetHeldPistol(int side) const
 void VRManager::StowPistol(CPlayer* player, int side)
 {
 	const EntityId itemId = m_weaponEquipment.GetWeapon(side);
+	for (auto& contact : m_weaponContact)
+		if (contact.id == itemId)
+			contact = WeaponContact{};
 	if (itemId && itemId == m_offHandWeapon)
 		DetachOffHandFromWeapon();
 	CWeapon* weapon = player && itemId ? player->GetWeapon(itemId) : nullptr;
@@ -1784,7 +2201,7 @@ bool VRManager::UpdatePistolSupportGrip(CWeapon& pistol, int side, const bool (&
 	}
 	else if (m_mainHandReleased && pressed[side])
 	{
-		const Matrix34 primaryGrip = GetOffHandWeaponTransform() * pistol.GetInverseGripTransform().GetInvertedFast();
+		const Matrix34 primaryGrip = GetOffHandWeaponTransform(pistol) * pistol.GetInverseGripTransform().GetInvertedFast();
 		const Vec3 handPosition = GetWorldControllerWeaponTransform(side).GetTranslation();
 		if (handPosition.GetDistance(primaryGrip.GetTranslation()) <= 0.18f)
 		{
@@ -1903,7 +2320,7 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 
 	if (weapon && wasOffHandOnly && offGripDown && mainGripPressed)
 	{
-		Matrix34 gripInWorld = GetOffHandWeaponTransform() * weapon->GetInverseGripTransform().GetInvertedFast();
+		Matrix34 gripInWorld = GetOffHandWeaponTransform(*weapon) * weapon->GetInverseGripTransform().GetInvertedFast();
 		Vec3 handPosition = GetWorldControllerWeaponTransform(GetHandSide(WEAPON_HAND)).GetTranslation();
 		if (handPosition.GetDistance(gripInWorld.GetTranslation()) <= 0.18f)
 		{
@@ -1946,6 +2363,9 @@ void VRManager::UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGri
 
 void VRManager::ResetWeaponGrip()
 {
+	m_weaponInertia.valid = false;
+	for (auto& contact : m_weaponContact)
+		contact = WeaponContact{};
 	if (IsWeaponMenuActive())
 	{
 		CPlayer* player = GetLocalPlayer();

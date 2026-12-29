@@ -245,6 +245,15 @@ void VRGui::DrawSettingsMenu()
 		ImGui::SetItemTooltip("Draws a small sphere to help you aim");
 		g_pGameCVars->vr_weapon_crosshair = weaponCrosshair;
 
+		bool weaponCollision = g_pGameCVars->vr_weapon_collision != 0;
+		if (ImGui::Checkbox("Weapon collision", &weaponCollision))
+			g_pGameCVars->vr_weapon_collision = weaponCollision;
+		ImGui::SetItemTooltip("Stop the barrel and stock against walls and cover while keeping your aim.");
+		bool handCollision = g_pGameCVars->vr_hand_collision != 0;
+		if (ImGui::Checkbox("Hand collision", &handCollision))
+			g_pGameCVars->vr_hand_collision = handCollision;
+		ImGui::SetItemTooltip("Stop your hands at solid surfaces. A hand gripping a weapon stays on its grip.");
+
 		const char* stabilizationOptions[] = { "Off", "Medium", "Strong" };
 		ImGui::Combo("Aim stabilization", &g_pGameCVars->vr_weapon_stabilization, stabilizationOptions, IM_ARRAYSIZE(stabilizationOptions));
 		ImGui::SetItemTooltip("Hold the trigger on your support hand.\nUse Medium to track moving targets.\nUse Strong for long-range shots.");

@@ -17,9 +17,12 @@
 #undef DrawText
 #undef GetMessage
 
+#include "VRPhysics.h"
+
 using Microsoft::WRL::ComPtr;
 
 class COffHand;
+struct SPlayerStats;
 
 struct BinocularProjection
 {
@@ -61,7 +64,8 @@ public:
 	void ModifyViewCameraFor3DCinema(int eye, CCamera& cam);
 	void ModifyViewForBinoculars(SViewParams& view);
 	void ModifyCameraFor2D(CCamera& cam);
-	void ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& weaponPosition, bool slave = false);
+	void ModifyWeaponPositions(CPlayer* player, SPlayerStats& stats);
+	void UpdateHandCollisions(CPlayer* player);
 	Matrix34 GetControllerTransform(int side);
 	Matrix34 GetWorldControllerTransform(int side);
 	Matrix34 GetControllerWeaponTransform(int side);
@@ -122,6 +126,7 @@ public:
 	void DrawWeaponAccessories(ID3D10Texture2D* eye, const CCamera& camera, struct ImFont* font) const;
 
 	void UpdateWeaponGrip(CPlayer* player, bool mainGripDown, bool offGripDown, bool mainGripPressed, bool offGripPressed);
+	void UpdateWeaponInertia(CPlayer* player);
 	int UpdateWeaponStabilization(const bool (&triggerDown)[2]);
 	void ResetWeaponStabilization() { m_stabilizedGrip = StabilizedGrip{}; }
 	void ResetWeaponGrip();
@@ -150,6 +155,7 @@ public:
 	void EjectPistolMagazine(CWeapon& weapon);
 	bool ReleasePistolSlide(CWeapon& weapon);
 	bool IsPistolSlideHeld(EntityId id) const { return m_manualReload.weapon == id && IsVRBoltHeld(); }
+	bool IsReloadingByHand(EntityId id) const { return m_manualReload.weapon == id && m_manualReload.side >= 0; }
 	bool IsManualReloadHand(int side) const
 	{
 		return side == m_manualReload.side
@@ -199,11 +205,12 @@ private:
 	float m_viewDistanceFov = 0.f;
 	int m_viewDistancePercent = 0;
 	void UpdateViewDistance();
+	void UpdateFirstPersonDepth();
 
 	void UpdateSmoothedPlayerHeight();
 
 	float m_prevViewYaw = 0;
-	// Keep both filters in stage space so turning and player movement take effect immediately.
+	// Keep the filters in stage space so turning and player movement take effect immediately.
 	struct AimPose
 	{
 		Quat rotation = Quat(IDENTITY);
@@ -215,6 +222,13 @@ private:
 			float fastRotationRate, float fastPositionRate, float holdDegrees, float holdMeters);
 	};
 	AimPose m_binocularView;
+	struct WeaponInertia : AimPose
+	{
+		EntityId weapon = 0;
+		int hand = -1;
+		bool twoHands = false;
+	};
+	WeaponInertia m_weaponInertia;
 	struct StabilizedGrip : AimPose
 	{
 		Quat gripStart = Quat(IDENTITY);
@@ -305,8 +319,29 @@ private:
 	void StowPistol(CPlayer* player, int side);
 	void TryGrabWeaponWithOffHand(CWeapon& weapon, int side);
 	Matrix34 GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand) const;
+	Matrix34 GetWeaponGripInStage(const CWeapon& weapon, int hand, bool twoHands) const;
+	Matrix34 GetWeaponGripInPlayer(const CWeapon& weapon, int hand) const;
 	Matrix34 StageToPlayer(const Matrix34& pose) const;
-	Matrix34 GetOffHandWeaponTransform();
+	Matrix34 GetOffHandWeaponTransform(CWeapon& weapon, bool record = false);
+	void ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& weaponPosition, bool slave);
+	Vec3 WeaponCollisionOffset(CWeapon& weapon, const Matrix34& pose, bool record = false);
+	Vec3 ResolvePalmContact(CWeapon& weapon, int side, const Vec3& desired, bool record);
+	struct WeaponContact
+	{
+		EntityId id = 0;
+		VRPhysics::WeaponShape shape;
+		double time = 0;
+	} m_weaponContact[2];
+	struct HandContact
+	{
+		bool valid = false;
+		Vec3 world = Vec3(ZERO);
+		EntityId weapon = 0;
+		Vec3 palmInWeapon = Vec3(ZERO);
+	} m_handContact[2];
+	Vec3 m_contactBase = Vec3(ZERO);
+	double m_contactTime = 0;
+	Vec3 m_handOffset[2] = { Vec3(ZERO), Vec3(ZERO) };
 
 	EntityId m_slotPlayer = 0;
 	EntityId m_slotItems[static_cast<int>(WeaponSlot::None)] = {};
@@ -320,6 +355,7 @@ private:
 
 	bool IsHandHoldingWeapon(int side) const;
 	Matrix34 GetGrenadePickupTransform() const;
+	CWeapon* GetGrenadeHandWeapon() const;
 	static void SyncEquipmentCloak(IEntity& model, CPlayer* owner);
 	void UpdateGrenadeModel(COffHand& offHand, int mode, const Matrix34& transform, bool useMeshPivot = false);
 	bool AttachGrenadeToHand(IStatObj* model);

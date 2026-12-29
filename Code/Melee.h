@@ -129,6 +129,7 @@ public:
 
 	virtual bool CanFire(bool considerAmmo=true) const;
 	virtual void StartFire();
+	bool StartAttack(int vrHand);
 	virtual void StopFire();
 	virtual bool IsFiring() const { return m_attacking; };
 	virtual float GetHeat() const { return 0.0f; };
@@ -203,6 +204,8 @@ public:
 	virtual float GetOwnerStrength() const;
 
 protected:
+	void ResolveAttack();
+	CTimeValue m_nextPunch[2];
 	CWeapon *m_pWeapon;
 	bool		m_enabled;
 

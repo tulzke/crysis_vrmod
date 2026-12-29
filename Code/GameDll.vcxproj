@@ -932,6 +932,7 @@
     <ClInclude Include="VR\VRRenderer.h" />
     <ClInclude Include="VR\VRManager.h" />
     <ClInclude Include="VR\VRMountedAim.h" />
+    <ClInclude Include="VR\VRPhysics.h" />
     <ClInclude Include="VR\VRWeaponEquipment.h" />
     <ClInclude Include="VR\VRRenderUtils.h" />
     <ClInclude Include="Weapon.h" />

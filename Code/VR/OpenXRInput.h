@@ -96,6 +96,7 @@ private:
 	bool m_gripPressed[2] = {};
 	bool m_gripReleasedWhilePaused[2] = {};
 	bool m_weaponInputActive = false;
+	bool m_meleeSwingSpent[2] = {};
 	bool m_primaryFireActive = false;
 	bool m_primaryFireReady = false;
 	bool m_pistolTriggerReady[2] = {};

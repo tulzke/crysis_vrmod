@@ -1786,8 +1786,7 @@ void CPlayer::PostUpdateView(SViewParams &viewParams)
 	m_stats.FPSecWeaponPos = m_stats.FPWeaponPos;
 	m_stats.FPSecWeaponAngles = m_stats.FPWeaponAngles;
 
-	gVR->ModifyWeaponPosition(this, m_stats.FPWeaponAngles, m_stats.FPWeaponPos);
-	gVR->ModifyWeaponPosition(this, m_stats.FPSecWeaponAngles, m_stats.FPSecWeaponPos, true);
+	gVR->ModifyWeaponPositions(this, m_stats);
 
 	if (CItem *pItem=GetItem(GetInventory()->GetCurrentItem()))
 		pItem->PostFilterView(viewParams);

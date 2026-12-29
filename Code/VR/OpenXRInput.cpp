@@ -5,7 +5,6 @@
 #include "GameCVars.h"
 #include "imgui.h"
 #include "IPlayerInput.h"
-#include "Melee.h"
 #include "OpenXRRuntime.h"
 #include "Player.h"
 #include "PlayerInput.h"
@@ -174,6 +173,7 @@ void OpenXRInput::Update()
 	XR_CheckResult(syncResult, "syncing actions");
 
 	UpdateControllerPoses();
+	gVR->UpdateHandCollisions(syncResult == XR_SUCCESS ? gVR->GetLocalPlayer() : nullptr);
 	UpdateGripAmount();
 	if (gVR->IsWeaponMenuActive() && (syncResult != XR_SUCCESS || g_pGame->GetMenu()->IsMenuActive()
 		|| g_pGame->GetMenu()->IsLoadingScreenActive() || gEnv->pSystem->IsSerializingFile()))
@@ -592,39 +592,45 @@ void OpenXRInput::CreateBooleanAction(XrActionSet actionSet, BooleanAction& acti
 void OpenXRInput::UpdateMeleeAttacks()
 {
 	CPlayer* player = gVR->GetLocalPlayer();
-	CWeapon* weapon = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
-	if (!weapon || !weapon->CanMeleeAttack() || gVR->IsOffHandGrabbingWeapon()
-		|| gVR->UsesIndependentPistolGrip(*weapon))
-		return;
-
-	Vec3 hmdForward = gXR->GetHmdTransform().GetColumn(1);
-
-	for (int i = 0; i < 2; ++i)
+	CWeapon* current = player ? player->GetWeapon(player->GetCurrentItemId()) : nullptr;
+	if (!current || !gXR->ArePosesValid())
 	{
-		if (!HasControllerPose(i) || gVR->IsHoldingGrenade(i))
-			continue;
-		bool fists = weapon->GetEntity()->GetClass() == CItem::sFistsClass;
-		bool gripping = fists ? gVR->GetFistGripAmount(i) >= 0.6f : GetGripAmount(i) >= 0.95f;
-		if (!gripping)
-			continue;
-		Vec3 controllerVelocity = GetControllerVelocity(i);
-		// need to be holding grip and pass a certain velocity threshold to trigger melee attacks
-		// also, only consider movements that are somewhat in the direction of where you look at
-		if (controllerVelocity.GetLength() > g_pGameCVars->vr_melee_trigger_velocity && controllerVelocity.Dot(hmdForward) > 0.7f)
+		m_meleeSwingSpent[0] = m_meleeSwingSpent[1] = false;
+		return;
+	}
+
+	const bool fists = current->GetEntity()->GetClass() == CItem::sFistsClass;
+	const bool pistols = gVR->UsesIndependentPistolGrip(*current);
+	const int main = gVR->GetHandSide(WEAPON_HAND);
+	const Vec3 hmdForward = gXR->GetHmdTransform().GetColumn(1);
+	const float threshold = g_pGameCVars->vr_melee_trigger_velocity;
+	for (int side = 0; side < 2; ++side)
+	{
+		// A supported gun swings with its handle. Moving the fore-end or pump alone isn't a strike.
+		CWeapon* weapon = pistols ? gVR->GetHeldPistol(side) : current;
+		const bool gripping = fists ? gVR->GetFistGripAmount(side) >= 0.6f : GetGripAmount(side) >= 0.95f;
+		if (!weapon || !gripping || !HasControllerPose(side) || gVR->IsHoldingGrenade(side)
+			|| (!fists && !pistols && (side != main || !gVR->IsMainHandGrippingWeapon()))
+			|| gVR->IsWeaponHeldOnlyByOffHand(weapon->GetEntityId()) || gVR->IsReloadingByHand(weapon->GetEntityId()))
 		{
-			// check if the attack would actually hit something, otherwise don't perform one
-			SMovementState info;
-			player->GetMovementController()->GetMovementState(info);
-			Vec3 pos = info.eyePosition;
-			Vec3 dir = info.eyeDirection;
-			CMelee* melee = static_cast<CMelee*>(weapon->GetMeleeFireMode());
-			if (melee->PerformRayTest(pos, dir, 1.f, false, false) || melee->PerformCylinderTest(pos, dir, 1.f, false, false))
-			{
-				weapon->MeleeAttack();
-				SendHapticEvent(i == 0 ? LEFT_HAND : RIGHT_HAND, 0.15f, 0.6f);
-				gHaptics->TriggerBHapticsEffect(i == 0 ? "punch_l_vest" : "punch_r_vest", 0.6f);
-			}
-			break;
+			m_meleeSwingSpent[side] = false;
+			continue;
+		}
+
+		const Vec3 velocity = GetControllerVelocity(side);
+		const float forward = velocity.Dot(hmdForward);
+		const float speed = velocity.GetLength();
+		if (forward <= 0.f || speed < threshold * 0.5f)
+			m_meleeSwingSpent[side] = false;
+		if (m_meleeSwingSpent[side] || speed <= threshold || forward <= 0.7f
+			|| weapon->IsBusy() || weapon->IsReloading())
+			continue;
+
+		if (weapon->TryMeleeAttack(side))
+		{
+			m_meleeSwingSpent[side] = true;
+			SendHapticEvent(side == 0 ? LEFT_HAND : RIGHT_HAND, 0.15f, 0.6f);
+			gHaptics->TriggerBHapticsEffect(side == 0 ? "punch_l_vest" : "punch_r_vest", 0.6f);
 		}
 	}
 }
@@ -660,6 +666,7 @@ void OpenXRInput::UpdateIngameActions()
 	}
 	gVR->UpdateWeaponGrip(player, mainGripDown, offGripDown,
 		gripPressed[main] && !grenadeOccupied[main], gripPressed[off] && !grenadeOccupied[off]);
+	gVR->UpdateWeaponInertia(player);
 	const XrActionStateBoolean mainTrigger = ReadBooleanAction(m_primaryFire);
 	const XrActionStateBoolean offTrigger = ReadBooleanAction(m_offHandTrigger);
 	const XrActionStateBoolean* triggers[2];
@@ -1061,9 +1068,11 @@ void OpenXRInput::PauseWeaponInput(bool keepMountedView)
 {
 	ReleasePrimaryFire();
 	gVR->ResetMountedGun(keepMountedView);
+	gVR->UpdateWeaponInertia(nullptr);
 	gVR->ResetWeaponStabilization();
 	gVR->CancelManualReload();
 	gVR->PauseGrenadeInput();
+	m_meleeSwingSpent[0] = m_meleeSwingSpent[1] = false;
 	m_weaponInputActive = false;
 	m_reload.timePressed = -1;
 	m_reload.longPressActive = false;

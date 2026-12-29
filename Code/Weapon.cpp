@@ -35,6 +35,7 @@ History:
 #include "Lam.h"
 #include "GameActions.h"
 #include "IronSight.h"
+#include "Melee.h"
 #include "Single.h"
 #include "Environment/BattleDust.h"
 
@@ -1067,32 +1068,49 @@ void CWeapon::UpdateFPView(float frameTime)
 //------------------------------------------------------------------------
 void CWeapon::MeleeAttack()
 {
+	TryMeleeAttack(-1);
+}
+
+bool CWeapon::TryMeleeAttack(int vrHand)
+{
 	if (!CanMeleeAttack())
-		return;
+		return false;
 
-	if (m_melee)
+	CMelee* swing = nullptr;
+	if (vrHand >= 0)
 	{
-		if (m_fm)
-		{
-			if(!m_fm->AllowZoom())
-				m_fm->Cancel();
-
-			m_fm->StopFire();
-			if(m_fm->IsReloading())
-			{
-				if(m_fm->CanCancelReload())
-					RequestCancelReload();
-				else
-				{
-					RequestCancelReload();
-					return;
-				}
-			}
-		}
-		m_melee->Activate(true);
-		m_melee->StartFire();
-		m_melee->StopFire();
+		// Check reach before interrupting fire, playing effects or charging suit energy.
+		CActor* owner = GetOwnerActor();
+		IMovementController* movement = owner ? owner->GetMovementController() : nullptr;
+		if (!movement || strcmp(m_melee->GetType(), "Melee") != 0)
+			return false;
+		swing = static_cast<CMelee*>(m_melee);
+		SMovementState info;
+		movement->GetMovementState(info);
+		if (!swing->PerformRayTest(info.eyePosition, info.eyeDirection, 1.f, false, false)
+			&& !swing->PerformCylinderTest(info.eyePosition, info.eyeDirection, 1.f, false, false))
+			return false;
 	}
+
+	if (m_fm)
+	{
+		if (!m_fm->AllowZoom())
+			m_fm->Cancel();
+		m_fm->StopFire();
+		if (m_fm->IsReloading())
+		{
+			const bool canCancel = m_fm->CanCancelReload();
+			RequestCancelReload();
+			if (!canCancel)
+				return false;
+		}
+	}
+	m_melee->Activate(true);
+	if (swing)
+		return swing->StartAttack(vrHand);
+	m_melee->StartFire();
+	m_melee->StopFire();
+	return true;
 }
 
 //------------------------------------------------------------------------
@@ -4049,8 +4067,10 @@ void CWeapon::GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction)
 void CWeapon::GetFiringOriginAndDirection(Vec3& origin, Vec3& direction)
 {
 	GetMuzzleOriginAndDirection(origin, direction);
-	if (gVR->MountedGunId() != GetEntityId())
-		origin += 0.5f * direction; // avoid collisions with the weapon itself
+	// A handheld FP weapon has no physics body. Advancing its shot can skip thin cover.
+	if (gVR->MountedGunId() == GetEntityId() || (!IsMounted() && IsOwnerFP() && !GetOwnerActor()->GetLinkedVehicle()))
+		return;
+	origin += 0.5f * direction;
 }
 
 
