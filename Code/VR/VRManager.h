@@ -366,7 +366,7 @@ private:
 	static float StartGripAnimation(ICharacterInstance& character, const char* name);
 	static bool SampleGripAnimation(ICharacterInstance& character, float phase);
 
-	enum class ReloadGesture { None, Extract, HeldMagazine, Seating, Bolt, BoltRelease, Seated, HeldShell, InsertShell, InsertPistolMagazine };
+	enum class ReloadGesture { None, Extract, HeldMagazine, Seating, Bolt, BoltRelease, Seated, HeldShell, InsertShell, InsertPistolMagazine, InsertSmgMagazine };
 	enum class BoltGrip { Stock, IndexFist, PinkyFist };
 	struct ReloadRig
 	{
@@ -438,7 +438,7 @@ private:
 		bool IsHandlingMagazine() const
 		{
 			return gesture == ReloadGesture::Extract || gesture == ReloadGesture::HeldMagazine
-				|| gesture == ReloadGesture::Seating;
+				|| gesture == ReloadGesture::Seating || gesture == ReloadGesture::InsertSmgMagazine;
 		}
 	};
 	ReloadRig m_reloadRigs[4];
@@ -499,7 +499,7 @@ private:
 	bool PrepareShotgunRig();
 	void UpdateShotgunReload(CWeapon& weapon, const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
 	void PostProcessShotgun(CWeapon& weapon, ISkeletonPose& live);
-	static void PlayReloadSound(CWeapon& weapon, const char* event);
+	static void PlayReloadSound(CWeapon& weapon, const char* event, unsigned int startMs = 0);
 	static void ReloadPulse(int side, float amplitude);
 	static QuatT WristRelativeTo(ISkeletonPose& pose, const QuatT& part, int sourceSide, int targetSide);
 	ReloadInteraction m_manualReload;

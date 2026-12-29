@@ -9,7 +9,7 @@ In the campaign, squeeze and hold Grip near your hip with either hand to draw a 
 
 ## Changing magazines in the campaign
 
-- **SMG** — Tap A/X with your weapon hand away from a weapon slot to eject the magazine.
+- **SMG** — Tap A/X with your weapon hand away from a weapon slot to eject the magazine. Line up the top of the new magazine with the bottom of the grip. Insertion finishes automatically as the two come together.
 - **DSG1, SCAR and FY71** — Hold the trigger on your free hand near the magazine and pull it down. You can also rock the FY71 magazine forward. Release the trigger to drop the magazine.
 
 Hold the trigger near the magazine pouch just above and to the left of the grenade. Bring the fresh magazine up into the weapon until it clicks into place.

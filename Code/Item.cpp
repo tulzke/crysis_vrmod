@@ -1151,9 +1151,12 @@ void CItem::Select(bool select)
 		}
 
 		uint selectBusyTimer = 0;
-		if (m_stats.mounted && owner && owner->IsClient() && gVR->GetMountedGun(gVR->GetLocalPlayer(), GetEntityId()))
+		const bool instantSniper = !gEnv->bMultiplayer && m_stats.fp && !m_stats.mounted
+			&& strcmp(GetEntity()->GetClass()->GetName(), "DSG1") == 0;
+		if (owner && owner->IsClient() && (instantSniper
+			|| (m_stats.mounted && gVR->GetMountedGun(gVR->GetLocalPlayer(), GetEntityId()))))
 		{
-			// Start at the handles. The select action also plays the charging sound.
+			// Start at the grips without a scripted draw, charging sound or select delay.
 			PlayAction(g_pItemStrings->idle, 0, true, (eIPAF_Default | eIPAF_NoBlend) & ~eIPAF_Owner);
 		}
 		else

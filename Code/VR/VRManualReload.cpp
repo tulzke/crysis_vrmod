@@ -16,17 +16,12 @@ namespace
 {
 	enum RifleProfile { ScarProfile, FY71Profile, SmgProfile, Dsg1Profile };
 
-	// Times are normalized to reload_chamberempty_01. The SMG lever moves
-	// linearly between its last two distinct translation keys.
+	// Times are normalized to reload_chamberempty_01.
+	constexpr float smgInsertStart = 0.34707f;
+	constexpr float smgInsertEnd = 0.36182f;
+	constexpr float smgApproachSeconds = 0.035f;
 	constexpr float smgGripStart = 0.54f;
 	constexpr float smgGripEnd = 0.58982f;
-	constexpr float smgReturnStart = 0.65682f;
-	constexpr float smgReturnEnd = 0.68265f;
-
-	float SmgReturnSeconds(float clipDuration)
-	{
-		return clipDuration * (smgReturnEnd - smgReturnStart);
-	}
 
 	struct ReloadProfile
 	{
@@ -51,7 +46,10 @@ namespace
 		const char* boltForward;
 		const char* magazineJoint = "magazine";
 		const char* ejectJoint = "mag_eject";
+		float returnStart = 0.f;
+		float returnEnd = 0.f;
 
+		float ReturnSeconds(float clipDuration) const { return (returnEnd - returnStart) * clipDuration; }
 		bool SkinnedMagazine() const { return magazine == nullptr; }
 	};
 
@@ -86,7 +84,7 @@ namespace
 			nullptr,
 			"Sounds/weapons:smg:smg_reload_05_cock1",
 			"Sounds/weapons:smg:smg_reload_06_cock2",
-			"mag", nullptr },
+			"mag", nullptr, 0.65682f, 0.68265f },
 		{ "DSG1", "objects/weapons/us/sniper_dsg1/sniper_dsg1_fp.chr",
 			nullptr, nullptr, nullptr, nullptr,
 			{ "lever_handle" }, 0.2643f, 0.75f, 1, 25.f / 106.f, 0.24585f, 27.f / 106.f,
@@ -96,7 +94,7 @@ namespace
 			nullptr,
 			"Sounds/weapons:sniperrifle:sniper_sel_cock_02_cock1",
 			"Sounds/weapons:sniperrifle:sniper_sel_cock_03_cock2",
-			"magazine", "mag_eject_base" }
+			"magazine", "mag_eject_base", 0.80808f, 0.83391f }
 	};
 
 	const char* BoltStrokeSound(const ReloadProfile& profile, float distance, float& extreme, bool& pulling)
@@ -260,6 +258,36 @@ namespace
 		return pose;
 	}
 
+	// Like the SOCOM support hand, reflect in the moving part's own frame.
+	// Its local Z is across the gun, even when the reload rolls the entire model.
+	QuatT SupportWristOnPart(ISkeletonPose& sample, int part, int side)
+	{
+		const int left = FindReloadJoint(sample, "hand_L");
+		QuatT local = sample.GetAbsJointByID(part).GetInverted() * sample.GetAbsJointByID(left);
+		if (side == 0)
+			return local;
+
+		const int right = FindReloadJoint(sample, "hand_R");
+		const Quat basis = sample.GetDefaultAbsJointByID(part).q;
+		const Quat delta = basis * local.q * sample.GetDefaultAbsJointByID(left).q.GetInverted();
+		local.t.z = -local.t.z;
+		local.q = basis.GetInverted() * Quat(delta.w, delta.v.x, -delta.v.y, -delta.v.z)
+			* sample.GetDefaultAbsJointByID(right).q;
+		return local;
+	}
+
+	bool AtSmgMagazineWell(const QuatT& magazine, const QuatT& socket)
+	{
+		// In the seated mag frame, the top lip is 5.4 mm above the pivot
+		// and the bottom of the grip is 146.9 mm below it (SMG_fp.chr).
+		const QuatT local = socket.GetInverted() * magazine;
+		const Vec3 lip = local * Vec3(0.f, 0.0054f, 0.f);
+		const float gap = -0.1469f - lip.y;
+		// Allow one frame of overshoot, but reject sideways or inverted approaches.
+		return gap <= 0.008f + depthEpsilon && gap >= -0.045f
+			&& sqr(lip.x) + sqr(lip.z) <= sqr(0.045f) && fabsf(local.q.w) > 0.85f;
+	}
+
 	float DistanceToSegment(const Vec3& point, const Vec3& start, const Vec3& end)
 	{
 		const Vec3 line = end - start;
@@ -288,12 +316,19 @@ namespace
 	}
 }
 
-void VRManager::PlayReloadSound(CWeapon& weapon, const char* event)
+void VRManager::PlayReloadSound(CWeapon& weapon, const char* event, unsigned int startMs)
 {
 	if (!event || !g_pGameCVars->i_soundeffects || !weapon.IsSoundEnabled())
 		return;
 	if (IEntitySoundProxy* proxy = weapon.GetSoundProxy(true))
-		proxy->PlaySound(event, Vec3(ZERO), FORWARD_DIRECTION, FLAG_SOUND_2D, eSoundSemantic_Weapon);
+	{
+		const tSoundID id = proxy->PlaySound(event, Vec3(ZERO), FORWARD_DIRECTION, FLAG_SOUND_2D, eSoundSemantic_Weapon);
+		if (startMs && id != INVALID_SOUNDID)
+		{
+			if (ISound* sound = proxy->GetSound(id))
+				sound->SetCurrentSamplePos(startMs, true);
+		}
+	}
 }
 
 void VRManager::ReloadPulse(int side, float amplitude)
@@ -577,16 +612,18 @@ void VRManager::RefreshReloadGripPose(ReloadRig& rig, int profileIndex)
 
 	for (int side = 0; side < 2; ++side)
 	{
-		rig.magazineToWrist[side] = WristRelativeTo(*mag, mag->GetAbsJointByID(magPart), 0, side);
-		rig.boltToWrist[side] = WristRelativeTo(*bolt, bolt->GetAbsJointByID(boltPart), profile.boltSourceHand, side);
+		rig.magazineToWrist[side] = profile.SkinnedMagazine() ? SupportWristOnPart(*mag, magPart, side)
+			: WristRelativeTo(*mag, mag->GetAbsJointByID(magPart), 0, side);
+		rig.boltToWrist[side] = profileIndex == SmgProfile ? SupportWristOnPart(*bolt, boltPart, side)
+			: WristRelativeTo(*bolt, bolt->GetAbsJointByID(boltPart), profile.boltSourceHand, side);
 	}
 	rig.gripSamplesReady = true;
 	rig.ready = true;
-	if (profileIndex == SmgProfile)
+	const float seconds = profile.ReturnSeconds(rig.reloadClipDuration);
+	if (seconds > 0.f)
 	{
-		const float seconds = SmgReturnSeconds(rig.reloadClipDuration);
-		CryLogAlways("[VR reload SMG] stroke %.2f mm, return %.2f ms, %.3f m/s",
-			rig.boltTravel * 1000.f, seconds * 1000.f, rig.boltTravel / seconds);
+		CryLogAlways("[VR reload %s] stroke %.2f mm, return %.2f ms, %.3f m/s",
+			profile.weapon, rig.boltTravel * 1000.f, seconds * 1000.f, rig.boltTravel / seconds);
 	}
 	CryLogAlways("[VR reload %s] grip poses sampled across frames: magazine %.3f m, bolt %.3f m",
 		profile.weapon, magazineMovement, boltMovement);
@@ -806,10 +843,10 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		HideRifleReloadModels();
 
 	// Once released, the spring runs independently of the support hand.
-	if (smg && interaction.gesture == ReloadGesture::BoltRelease && interaction.weapon == weapon->GetEntityId())
+	const float returnSeconds = profile.ReturnSeconds(rig->reloadClipDuration);
+	if (returnSeconds > 0.f && interaction.gesture == ReloadGesture::BoltRelease && interaction.weapon == weapon->GetEntityId())
 	{
-		const float seconds = SmgReturnSeconds(rig->reloadClipDuration);
-		interaction.boltProgress = max(0.f, interaction.boltProgress - gEnv->pTimer->GetFrameTime() / seconds);
+		interaction.boltProgress = max(0.f, interaction.boltProgress - gEnv->pTimer->GetFrameTime() / returnSeconds);
 		if (interaction.boltProgress <= 0.f)
 		{
 			if (interaction.reachedRear)
@@ -994,6 +1031,9 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		else if (!weapon->HasVRMagazine() && weapon->GetInventoryAmmoCount(mode->GetAmmoType()) > 0
 			&& GetWorldControllerTransform(side).GetTranslation().GetDistance(pouchCenter) <= pouchGrabRadius)
 		{
+			// The SMG insertion uses the same sampler as the pouch grip.
+			if (smg && !SampleGripAnimation(*rig->magazinePose, profile.magazinePhase))
+				return;
 			interaction.gesture = ReloadGesture::HeldMagazine;
 			interaction.inserting = true;
 			interaction.directionDepth = magazineTravel;
@@ -1041,15 +1081,15 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 	{
 		if (interaction.gesture == ReloadGesture::Bolt && interaction.boltSoundBack)
 			PlayReloadSound(*weapon, profile.boltForward);
-		if (interaction.gesture == ReloadGesture::Bolt && interaction.reachedRear && !smg)
-			mode->FeedVRRound();
-		if (interaction.gesture == ReloadGesture::Bolt && ((smg && interaction.boltProgress > 0.f)
-			|| (interaction.boltFoldActive && interaction.boltPoseProgress > 0.f)))
+		if (interaction.gesture == ReloadGesture::Bolt && returnSeconds > 0.f && interaction.boltProgress > 0.f)
 		{
 			interaction.gesture = ReloadGesture::BoltRelease;
-			if (smg)
-				return;
+			return;
 		}
+		if (interaction.gesture == ReloadGesture::Bolt && interaction.reachedRear)
+			mode->FeedVRRound();
+		if (interaction.gesture == ReloadGesture::Bolt && interaction.boltFoldActive && interaction.boltPoseProgress > 0.f)
+			interaction.gesture = ReloadGesture::BoltRelease;
 		else
 		{
 			CancelManualReload();
@@ -1061,12 +1101,32 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 	if (handlingMagazine)
 	{
 		const bool extracting = interaction.gesture == ReloadGesture::Extract;
-		const bool seating = interaction.gesture == ReloadGesture::Seating;
+		const bool smgInsert = interaction.gesture == ReloadGesture::InsertSmgMagazine;
+		bool seating = smgInsert || interaction.gesture == ReloadGesture::Seating;
 		const float dt = gEnv->pTimer->GetFrameTime();
 		QuatT part = socket;
 		float depth = 0.f;
 		bool canSeat = true;
-		if (seating)
+		QuatT grip = magazineToWrist;
+		if (smgInsert)
+		{
+			const float duration = smgApproachSeconds + rig->reloadClipDuration * (smgInsertEnd - smgInsertStart);
+			interaction.seatProgress = min(1.f, interaction.seatProgress + dt / duration);
+			const float elapsed = interaction.seatProgress * duration;
+			const float phase = min(smgInsertEnd, smgInsertStart + max(0.f, elapsed - smgApproachSeconds) / rig->reloadClipDuration);
+			ISkeletonPose* sample = rig->magazinePose->GetISkeletonPose();
+			const int mag = sample ? FindReloadJoint(*sample, profile.magazineJoint) : -1;
+			if (mag < 0 || !SampleGripAnimation(*rig->magazinePose, phase))
+			{
+				CancelManualReload();
+				return;
+			}
+			const float t = min(1.f, elapsed / smgApproachSeconds);
+			const float blend = t * t * (3.f - 2.f * t);
+			part = receiver * QuatT::CreateNLerp(interaction.seatOffset, sample->GetRelJointByID(mag), blend);
+			grip = QuatT::CreateNLerp(magazineToWrist, SupportWristOnPart(*sample, mag, side), blend);
+		}
+		else if (seating)
 		{
 			interaction.seatProgress = min(1.f, interaction.seatProgress + dt / magazineSeatSeconds);
 			part = SeatingMagazine(socket, hook, interaction.seatDepth, interaction.seatOffset, interaction.seatProgress);
@@ -1089,6 +1149,18 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 				ReloadPulse(side, 0.45f);
 			}
 			part = GuidedMagazine(socket, hook, depth);
+		}
+		else if (smg)
+		{
+			part = controllerWrist * wristToMagazine;
+			canSeat = false;
+			if (AtSmgMagazineWell(part, socket))
+			{
+				interaction.gesture = ReloadGesture::InsertSmgMagazine;
+				seating = true;
+				interaction.seatOffset = receiver.GetInverted() * part;
+				interaction.seatProgress = 0.f;
+			}
 		}
 		else
 		{
@@ -1120,7 +1192,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			return;
 		}
 		interaction.magazineInWeapon = part;
-		interaction.wrist = part * magazineToWrist;
+		interaction.wrist = part * grip;
 		if (seating)
 		{
 			if (interaction.seatProgress < 1.f)
@@ -1129,7 +1201,8 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			{
 				interaction.gesture = ReloadGesture::Seated;
 				startEjector(true);
-				PlayReloadSound(*weapon, profile.clipIn);
+				if (profileIndex != Dsg1Profile)
+					PlayReloadSound(*weapon, profile.clipIn);
 				if (IEntity* entity = gEnv->pEntitySystem->GetEntity(m_reloadMagazineModel))
 					entity->Hide(true);
 			}
@@ -1146,6 +1219,10 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 			&& (!extracting || interaction.removedRounds >= 0))
 		{
 			interaction.gesture = ReloadGesture::Seating;
+			// The first impact in the DSG1 event is at 150 ms, the latch at 250 ms.
+			// Start on the impact so the latch coincides with the 100 ms seat.
+			if (profileIndex == Dsg1Profile)
+				PlayReloadSound(*weapon, profile.clipIn, 150);
 			interaction.ejectHeld = false;
 			interaction.seatDepth = max(0.f, depth);
 			interaction.seatOffset = GuidedMagazine(socket, hook, interaction.seatDepth).GetInverted() * part;
@@ -1395,7 +1472,7 @@ void VRManager::PostProcessManualReload(CWeapon& weapon, ICharacterInstance& cha
 			const int parent = skeleton->GetParentIDByID(id);
 			if (lever >= 0 && parent >= 0)
 				m_manualReload.wrist = skeleton->GetAbsJointByID(parent) * pose
-					* WristRelativeTo(sample, sample.GetAbsJointByID(lever), 0, m_manualReload.side);
+					* SupportWristOnPart(sample, lever, m_manualReload.side);
 		}
 		else if (fist && i == rig.boltJointIndex)
 		{
