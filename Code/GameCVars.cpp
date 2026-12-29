@@ -910,9 +910,9 @@ void SCVars::InitVRCVars(IConsole* pConsole)
 	pConsole->Register("vr_enable_frustum_tweaks", &vr_enable_frustum_tweaks, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "If enabled, sets up asymmetric frustum culling for VR");
 	pConsole->Register("vr_controller_smoothing", &vr_controller_smoothing, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Enable controller smoothing");
 	pConsole->Register("vr_controller_smoothing_speed", &vr_controller_smoothing_speed, 50, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Controller smoothing speed");
-	pConsole->Register("vr_acog_pip", &vr_acog_pip, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Use a 4x lens for the assault scope instead of cinema zoom");
-	pConsole->Register("vr_acog_adaptive", &vr_acog_adaptive, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Capture the visible ACOG image from the center of the scene at adaptive resolution");
-	pConsole->Register("vr_acog_stable_shadows", &vr_acog_stable_shadows, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Suspend multi-frame sun shadow caching while rendering the ACOG");
+	pConsole->Register("vr_acog_pip", &vr_acog_pip, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Use VR lenses for the 3.5x assault scope and 4-10x sniper scope");
+	pConsole->Register("vr_acog_adaptive", &vr_acog_adaptive, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Capture the visible scope image from the center of the scene at adaptive resolution");
+	pConsole->Register("vr_acog_stable_shadows", &vr_acog_stable_shadows, 1, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Suspend multi-frame sun shadow caching while rendering a scope");
 	pConsole->Register("vr_acog_radius_mm", &vr_acog_radius_mm, 12.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope clear lens radius in mm (maximum 12)");
 	pConsole->Register("vr_acog_right_mm", &vr_acog_right_mm, 0.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope horizontal lens correction in mm");
 	pConsole->Register("vr_acog_up_mm", &vr_acog_up_mm, 0.f, VF_RESTRICTEDMODE|VF_DUMPTODISK, "Assault scope vertical lens correction in mm");

@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "VRRenderUtils.h"
 
+#include "GameCVars.h"
 #include "OpenXRRuntime.h"
 #include "VRManager.h"
 #include "VRRenderer.h"
@@ -16,6 +17,7 @@ namespace
 	{
 		Vec4 right, up, forward, pupil, rear;
 		Vec4 captureRight, captureUp, captureForward;
+		Vec4 display, crosshair;
 	};
 }
 
@@ -247,15 +249,21 @@ void VRRenderUtils::DrawScope(ID3D10Texture2D* eyeTexture, const CCamera& eye, c
 	const Matrix33 crop = Matrix33(scope.frame).GetTransposed() * Matrix33(scope.camera.GetMatrix());
 	const float scopeY = tanf(0.5f * scope.camera.GetFov());
 	const float scopeX = scopeY * scope.camera.GetProjRatio();
+	auto hudColor = [](int rgb, float w = 0.f)
+	{
+		return Vec4(((rgb >> 16) & 255) / 255.f, ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, w);
+	};
 	ScopeConstants constants = {
-		Vec4(right * (float(w) / desc.Width), ScopeProjection::Zoom),
+		Vec4(right * (float(w) / desc.Width), scope.zoom),
 		Vec4(up * (float(h) / desc.Height), 0.f),
 		Vec4(center, ScopeProjection::Field),
 		Vec4(localEye.GetTranslation(), scope.radius),
 		Vec4(scope.rear, scope.rearRadius),
 		Vec4(crop.GetColumn0() * (0.5f / scopeX), 0.f),
 		Vec4(crop.GetColumn2() * (0.5f / scopeY), 0.f),
-		Vec4(crop.GetColumn1(), 0.f)
+		Vec4(crop.GetColumn1(), 0.f),
+		hudColor(g_pGameCVars->hud_colorText, scope.sniper ? scope.range : -1.f),
+		hudColor(g_pGameCVars->hud_colorLine)
 	};
 	m_device->UpdateSubresource(m_scopeConstants.Get(), 0, nullptr, &constants, 0, 0);
 

@@ -681,13 +681,16 @@ void OpenXRInput::UpdateIngameActions()
 		triggerPressed[side] = m_weaponInputActive && triggerDown[side] && trigger.changedSinceLastSync
 			&& !m_weaponTriggerCaptured[side];
 	}
+	const int dialHand = gVR->UpdateScopeDial(player, triggerDown, triggerPressed, triggerValid);
+	if (dialHand >= 0)
+		triggerPressed[dialHand] = false;
 	gVR->UpdateManualReload(player, triggerDown, triggerPressed, triggerValid);
 	// The shotgun pump and stabilization both need the same support trigger state.
 	const int stabilizingHand = gVR->UpdateWeaponStabilization(triggerDown);
 	for (int side = 0; side < 2; ++side)
 	{
 		// Consume the matching release even if the player lets go of the grip first.
-		m_weaponTriggerCaptured[side] |= gVR->IsManualReloadHand(side)
+		m_weaponTriggerCaptured[side] |= side == dialHand || gVR->IsManualReloadHand(side)
 			|| (side == stabilizingHand && triggers[side]->changedSinceLastSync);
 		triggerConsumed[side] = m_weaponTriggerCaptured[side];
 		if (triggerValid[side] && !triggerDown[side])
@@ -1070,6 +1073,7 @@ void OpenXRInput::PauseWeaponInput(bool keepMountedView)
 	gVR->ResetMountedGun(keepMountedView);
 	gVR->UpdateWeaponInertia(nullptr);
 	gVR->ResetWeaponStabilization();
+	gVR->ReleaseScopeDial();
 	gVR->CancelManualReload();
 	gVR->PauseGrenadeInput();
 	m_meleeSwingSpent[0] = m_meleeSwingSpent[1] = false;

@@ -724,6 +724,18 @@ void VRManager::DropReloadMagazine(const Matrix34& weaponInPlayer, const char* m
 	debris->AddPiece(entity);
 }
 
+// The FP entity can still have last frame's transform. Measure both hands
+// in the same tracking sample so locomotion cannot move a contact on the gun.
+Matrix34 VRManager::GetInteractionWeaponInPlayer(CWeapon& weapon, int support)
+{
+	Matrix34 pose = GetWeaponGripInPlayer(weapon, support)
+		* (support == GetHandSide(WEAPON_HAND) ? weapon.GetInverseGripTransform() : m_offHandToWeapon);
+	const Matrix34 base = GetBaseVRTransform(true);
+	const Vec3 correction = WeaponCollisionOffset(weapon, base * pose);
+	pose.AddTranslation(base.GetInvertedFast().TransformVector(correction));
+	return pose;
+}
+
 void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const bool (&pressed)[2],
 	const bool (&valid)[2])
 {
@@ -894,13 +906,7 @@ void VRManager::UpdateManualReload(CPlayer* player, const bool (&down)[2], const
 		return;
 	}
 
-	// The FP entity can still have last frame's transform. Measure both hands
-	// in the same tracking sample so locomotion cannot move the hand in the socket.
-	Matrix34 weaponInPlayer = GetWeaponGripInPlayer(*weapon, support)
-		* (support == main ? weapon->GetInverseGripTransform() : m_offHandToWeapon);
-	const Matrix34 base = GetBaseVRTransform(true);
-	const Vec3 correction = WeaponCollisionOffset(*weapon, base * weaponInPlayer);
-	weaponInPlayer.AddTranslation(base.GetInvertedFast().TransformVector(correction));
+	const Matrix34 weaponInPlayer = GetInteractionWeaponInPlayer(*weapon, support);
 	const Matrix34 controllerInWeapon = weaponInPlayer.GetInvertedFast() * GetControllerWeaponTransform(side);
 	const QuatT controllerWrist = weapon->CalcHandFromControllerInWeapon(side, controllerInWeapon);
 	const Vec3 hand = controllerInWeapon.GetTranslation();

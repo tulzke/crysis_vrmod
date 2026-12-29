@@ -129,6 +129,8 @@ public:
 	void UpdateWeaponInertia(CPlayer* player);
 	int UpdateWeaponStabilization(const bool (&triggerDown)[2]);
 	void ResetWeaponStabilization() { m_stabilizedGrip = StabilizedGrip{}; }
+	int UpdateScopeDial(CPlayer* player, const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
+	void ReleaseScopeDial() { m_scopeDial = ScopeDial{}; }
 	void ResetWeaponGrip();
 	bool UsesIndependentPistolGrip(const CItem& item) const;
 	int GetPistolHand(EntityId itemId) const;
@@ -239,6 +241,18 @@ private:
 		void Release(const QuatT& grip, float dt);
 	};
 	StabilizedGrip m_stabilizedGrip;
+	struct ScopeDial
+	{
+		EntityId weapon = 0;
+		int hand = -1;
+		bool held = false;
+		bool atStop = false;
+		float blend = 0.f;
+		float angle = 0.f;
+		float overtravel = 0.f;
+		Quat previous = Quat(IDENTITY);
+	} m_scopeDial;
+	bool GetScopeDialWrist(CWeapon& weapon, int side, QuatT& wrist) const;
 	struct MountedGun
 	{
 		EntityId weapon = 0;
@@ -322,6 +336,7 @@ private:
 	Matrix34 GetTwoHandGripInStage(const CWeapon& weapon, int weaponHand) const;
 	Matrix34 GetWeaponGripInStage(const CWeapon& weapon, int hand, bool twoHands) const;
 	Matrix34 GetWeaponGripInPlayer(const CWeapon& weapon, int hand) const;
+	Matrix34 GetInteractionWeaponInPlayer(CWeapon& weapon, int support);
 	Matrix34 StageToPlayer(const Matrix34& pose) const;
 	Matrix34 GetOffHandWeaponTransform(CWeapon& weapon, bool record = false);
 	void ModifyWeaponPosition(CPlayer* player, Ang3& weaponAngles, Vec3& weaponPosition, bool slave);

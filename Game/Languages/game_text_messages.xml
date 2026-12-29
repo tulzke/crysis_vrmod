@@ -5891,7 +5891,7 @@
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.AssaultScope</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">The assault scope attachment allows medium range zoom. Grab weapon with both hands and bring main hand close to your head to activate scope view</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">Look through the assault scope with either eye for 3.5x magnification.</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
     <Cell ss:Index="19" ss:StyleID="s137"/>
    </Row>
@@ -5899,7 +5899,7 @@
     <Cell ss:StyleID="s21"/>
     <Cell ss:StyleID="s68"><Data ss:Type="String">Tutorial.SniperScope</Data></Cell>
     <Cell ss:StyleID="s68"/>
-    <Cell ss:StyleID="s68"><Data ss:Type="String">The sniper scope attachment allows long range zoom. Grab weapon with both hands and bring main hand close to your head to activate scope view</Data></Cell>
+    <Cell ss:StyleID="s68"><Data ss:Type="String">Look through the sniper scope. Hold the trigger of your free hand over the top dial and turn your wrist to adjust zoom from 4x to 10x.</Data></Cell>
     <Cell ss:Index="6" ss:StyleID="s28"/>
     <Cell ss:Index="19" ss:StyleID="s137"/>
    </Row>

@@ -1884,7 +1884,10 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		: pointing || IsHoldingGrenade(side) || (isMainHand ? offHandOnly : !offHandFollowsGun);
 	QuatT reloadWrist;
 	const bool reloading = !mounted && GetManualReloadWrist(*weapon, side, reloadWrist);
-	if (mounted || reloading || pointing || !handDetached)
+	QuatT dialWrist;
+	const bool dialing = !mounted && !reloading && !pointing && handDetached && !IsHoldingGrenade(side)
+		&& GetScopeDialWrist(*weapon, side, dialWrist);
+	if (mounted || reloading || pointing || dialing || !handDetached)
 		m_handContact[side].weapon = 0;
 	if (mounted)
 	{
@@ -1905,9 +1908,11 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 		// of this correction, and the reload and support poses own their contact points.
 		Quat origHandRot = target.q;
 		Matrix34 palm = weaponTM.GetInvertedFast() * GetWorldControllerWeaponTransform(side);
-		if (!pointing)
+		if (!pointing && !dialing)
 			palm.SetTranslation(ResolvePalmContact(*weapon, side, palm.GetTranslation(), true));
 		target = weapon->CalcHandFromControllerInWeapon(side, palm);
+		if (dialing)
+			target = QuatT::CreateNLerp(target, dialWrist, m_scopeDial.blend);
 		Quat rotDiff = target.q * origHandRot.GetInverted();
 		shoulderJoint.q = rotDiff * shoulderJoint.q;
 	}
@@ -1975,6 +1980,12 @@ void VRManager::CalcWeaponArmIK(int side, ISkeletonPose* skeleton, CWeapon* weap
 	if (pointing)
 	{
 		ApplyPointingPose(side, *skeleton);
+		return;
+	}
+	if (dialing)
+	{
+		// The trigger operates the dial. Only squeeze should close the free hand.
+		ApplyPinchPose(side, *skeleton, m_scopeDial.blend, gXR->GetInput()->GetSqueezeAmount(side));
 		return;
 	}
 	if (ApplyManualReloadFingers(*weapon, side, *skeleton))
@@ -2379,6 +2390,7 @@ void VRManager::ResetWeaponGrip()
 			EndWeaponAccessories();
 	}
 	CancelManualReload();
+	ReleaseScopeDial();
 	if (m_weaponEquipment.HasWeapon())
 	{
 		CPlayer* player = GetLocalPlayer();

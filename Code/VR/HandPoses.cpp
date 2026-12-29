@@ -114,6 +114,54 @@ static const JointData& PointingJoint(int side, int i)
     return (i / 4 == 1) ? open[i] : closed[i];
 }
 
+// Mirror flexion in the wrist's XY plane. The right index knuckle sits
+// about 4 mm closer to the thumb, so give it a little extra spread.
+static QuatT PinchJoint(int side, int i)
+{
+    const JointData* open = side == 0 ? openHandLeft : openHandRight;
+    const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;
+    if (i >= 8)
+        return QuatT::CreateNLerp(open[i].pose, closed[i].pose, i < 12 ? 0.63f : 0.8f);
+
+    QuatT joint = open[i].pose;
+    const float mirror = side == 0 ? 1.f : -1.f;
+    switch (i)
+    {
+    case 0: joint.q = Quat::CreateRotationXYZ(Ang3(DEG2RAD(14.f * mirror), DEG2RAD(21.f * mirror), DEG2RAD(-49.f))); break;
+    case 1: joint.q = Quat::CreateRotationZ(DEG2RAD(35.f)); break;
+    case 2: joint.q = Quat::CreateRotationZ(DEG2RAD(31.f)); break;
+    case 4: joint.q = Quat::CreateRotationXYZ(Ang3(0.f, DEG2RAD(22.f * mirror), DEG2RAD(side == 0 ? 1.f : 6.f))); break;
+    case 5: joint.q = Quat::CreateRotationY(DEG2RAD(63.f * mirror)); break;
+    case 6: joint.q = Quat::CreateRotationY(DEG2RAD(37.f * mirror)); break;
+    }
+    return joint;
+}
+
+void GetPinchContacts(int side, Vec3& thumb, Vec3& index)
+{
+    auto pad = [side](int first)
+    {
+        QuatT joint = PinchJoint(side, first) * PinchJoint(side, first + 1) * PinchJoint(side, first + 2);
+        return joint * (PinchJoint(side, first + 3).t * 0.67f);
+    };
+    thumb = pad(0);
+    index = pad(4);
+}
+
+void ApplyPinchPose(int side, ISkeletonPose& skeleton, float blend, float grip)
+{
+    const JointData* open = side == 0 ? openHandLeft : openHandRight;
+    const JointData* closed = side == 0 ? closedHandLeft : closedHandRight;
+    for (int i = 0; i < NUM_FINGER_JOINTS; ++i)
+    {
+        const int id = skeleton.GetJointIDByName(open[i].name);
+        if (id < 0)
+            continue;
+        const QuatT freePose = QuatT::CreateNLerp(open[i].pose, closed[i].pose, grip);
+        skeleton.SetPostProcessQuat(id, QuatT::CreateNLerp(freePose, PinchJoint(side, i), blend));
+    }
+}
+
 void ApplyPointingPose(int side, ISkeletonPose& skeleton)
 {
     for (int i = 0; i < NUM_FINGER_JOINTS; ++i)

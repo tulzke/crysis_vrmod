@@ -69,13 +69,13 @@ Fire with your weapon-hand trigger while holding its handle. You can fire one-ha
 The HUD follows your head. To see where the barrel points, enable **VR Settings → Weapons → Crosshair helper for player weapons**. The dot follows the gun even when you look away. Shots can spread around it.
 
 ## Weapon scopes
-The experimental ACOG lens magnifies the view inside the assault scope by 4×. Look down the tube with either eye. Moving the weapon farther away narrows the visible area. Move your eye toward the center of the eyepiece to see more of the image. The rest of the world stays in VR.
+Look through either scope with either eye. Center your eye behind the eyepiece and move closer to see more of the image. Only the view inside the lens is magnified. The assault scope (ACOG) is fixed at **3.5×**.
 
-If the image misses the rim, adjust **VR Settings → Weapons → ACOG lens alignment**. The lens requires an extra scene render while aiming. **Adaptive ACOG resolution** captures a central region sized to the visible part of the lens. Turn it off to try full resolution if the image is cropped or black.
+The **sniper scope** starts at **4×**. Release the fore-end, place your free hand over the dial on top of the scope and hold the trigger. Turn your wrist clockwise as viewed from above to zoom in, or counterclockwise to zoom out. Each click changes the setting by 1×. A stronger click marks the stops at 4× and 10×. Release the trigger to keep the setting. You can grab the dial again to continue turning. The current zoom appears on the left. The rangefinder below the crosshair shows metres up to 500 m and displays ∞ when there is no hit.
 
-**Stabilize ACOG shadows** temporarily disables reuse of sun shadows from earlier frames while aiming. This can cost GPU time. To restore the original scope mode, turn off **ACOG 4x VR lens (experimental)**.
+Both lenses require an extra scene render while aiming. Under **VR Settings → Weapons**, **Adaptive scope resolution** sizes the capture to the visible part of the lens. Turn it off to try full resolution if the image is cropped or black. **Stabilize scope shadows** temporarily disables reuse of sun shadows from earlier frames, which can cost GPU time. **ACOG lens alignment** adjusts only the assault scope.
 
-For the sniper scope and the original scope mode, hold the weapon with both hands and bring your weapon hand close to your head. A zoomed view appears in front of you. Move the right thumbstick up or down to switch zoom levels if available. Move your weapon hand away from your head or release your support hand to exit.
+For the original scope mode, turn off **VR lenses (ACOG 3.5x, sniper 4-10x)**. Hold the weapon with both hands and bring your weapon hand close to your head. Move the right thumbstick up or down to switch zoom levels if available. Move your weapon hand away from your head or release your support hand to exit.
 
 ## Throwing grenades
 In the campaign, a grenade floats in front of your belt when you have grenades in stock. Set its distance in VR Settings under Weapons. Reach for it with either free hand. The controller vibrates when you can grab it. Hold Grip to take it. Tap A/X with the hand holding the grenade near the pickup point to cycle through the types you have in stock.

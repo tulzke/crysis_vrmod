@@ -11,8 +11,10 @@ class CWeapon;
 
 struct ScopeProjection
 {
-	static constexpr float Zoom = 4.f;
 	static constexpr float Field = 0.22f;
+	float zoom = 3.5f;
+	bool sniper = false;
+	float range = 0.f;
 	Matrix34 frame = Matrix34(IDENTITY); // Origin at the reticle, Y along the sight line.
 	Vec3 rear = Vec3(ZERO);              // Eyepiece opening in reticle coordinates.
 	float rearRadius = 0.f;

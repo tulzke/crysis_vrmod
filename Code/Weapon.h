@@ -769,6 +769,8 @@ public:
 	QuatT CalcHandFromControllerInWeapon(int side, const Matrix34& controllerInWeapon);
 
 	Vec3 GetLocalOffHandGrabPosition() const { return m_localOffHandGrabPosition; }
+	int GetVRSniperZoom() const { return m_vrSniperZoom; }
+	void SetVRSniperZoom(int zoom) { m_vrSniperZoom = zoom; }
 
 	void GetMuzzleOriginAndDirection(Vec3& origin, Vec3& direction);
 	virtual void GetFiringOriginAndDirection(Vec3& origin, Vec3& direction);
@@ -776,6 +778,7 @@ public:
 	float GetTwoHandYawOffset() const { return m_twoHandYawOffset; }
 private:
 	QuatT m_gripLocation;
+	int m_vrSniperZoom = 4;
 	void SerializeVRReload(TSerialize ser);
 	SVRShotgunPump m_vrPump;
 	bool m_vrMagazineSeated = true;

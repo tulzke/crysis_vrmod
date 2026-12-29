@@ -258,22 +258,22 @@ void VRGui::DrawSettingsMenu()
 		ImGui::Combo("Aim stabilization", &g_pGameCVars->vr_weapon_stabilization, stabilizationOptions, IM_ARRAYSIZE(stabilizationOptions));
 		ImGui::SetItemTooltip("Hold the trigger on your support hand.\nUse Medium to track moving targets.\nUse Strong for long-range shots.");
 
-		bool acog = g_pGameCVars->vr_acog_pip != 0;
-		ImGui::Checkbox("ACOG 4x VR lens (experimental)", &acog);
-		ImGui::SetItemTooltip("Look down the scope with either eye. Disable to use the original 2D zoom.");
-		g_pGameCVars->vr_acog_pip = acog;
-		if (acog)
+		bool lenses = g_pGameCVars->vr_acog_pip != 0;
+		ImGui::Checkbox("VR lenses (ACOG 3.5x, sniper 4-10x)", &lenses);
+		ImGui::SetItemTooltip("Hold the free-hand trigger over the sniper scope and turn your wrist to change zoom. Disable for original 2D zoom.");
+		g_pGameCVars->vr_acog_pip = lenses;
+		if (lenses)
 		{
 			bool adaptive = g_pGameCVars->vr_acog_adaptive != 0;
-			ImGui::Checkbox("Adaptive ACOG resolution", &adaptive);
+			ImGui::Checkbox("Adaptive scope resolution", &adaptive);
 			ImGui::SetItemTooltip("Disable if the scope image is cropped or black on your system.");
 			g_pGameCVars->vr_acog_adaptive = adaptive;
 			bool stableShadows = g_pGameCVars->vr_acog_stable_shadows != 0;
-			ImGui::Checkbox("Stabilize ACOG shadows", &stableShadows);
+			ImGui::Checkbox("Stabilize scope shadows", &stableShadows);
 			ImGui::SetItemTooltip("Refresh sun shadows each frame while aiming. May cost GPU time.");
 			g_pGameCVars->vr_acog_stable_shadows = stableShadows;
 		}
-		if (acog && ImGui::TreeNode("ACOG lens alignment"))
+		if (lenses && ImGui::TreeNode("ACOG lens alignment"))
 		{
 			g_pGameCVars->vr_acog_radius_mm = min(g_pGameCVars->vr_acog_radius_mm, 12.f);
 			ImGui::SliderFloat("Lens radius", &g_pGameCVars->vr_acog_radius_mm, 5.f, 12.f, "%.1f mm", ImGuiSliderFlags_AlwaysClamp);
