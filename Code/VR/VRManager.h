@@ -379,17 +379,13 @@ private:
 		QuatT magazineToWrist[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
 		Vec3 magazineGrip = Vec3(ZERO);
 		QuatT magazineSocket = QuatT(IDENTITY);
-		QuatT handle = QuatT(IDENTITY);
 		QuatT boltToWrist[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
 		Vec3 boltAxis = Vec3(0, -1, 0);
 		float boltTravel = 0.f;
-		float emptyBolt = 0.f;
 		float reloadClipDuration = 0.f;
-		int boltJointIndex = -1;
-		int boltMovingIndex = -1;
+		float boltReturnSeconds = 0.f;
 		float retryAfter = 0.f;
 		bool reportedMissingReloadPose = false;
-		bool gripSamplesReady = false;
 		int gripSamplingStage = 0;
 		uint32 gripSamplingFrame = 0;
 		float nextGripSampleTime = 0.f;
@@ -397,7 +393,7 @@ private:
 		Vec3 boltHandStart = Vec3(ZERO);
 		struct BoltJoint
 		{
-			QuatT closed, empty, rear;
+			QuatT closed, rear;
 		} boltJoints[4];
 		bool ready = false;
 	};
@@ -426,11 +422,11 @@ private:
 		float boltSoundExtreme = 0.f;
 		bool boltSoundBack = false;
 		float boltPoseProgress = 0.f;
+		float stowPhase = 0.f;
 		BoltGrip boltGrip = BoltGrip::Stock;
 		bool mirrorBolt = false;
 		Vec3 fistContact = Vec3(ZERO);
 		bool boltFoldActive = false;
-		bool boltFoldEndLogged = false;
 		bool boltPullReady = false;
 		bool reachedRear = false;
 		bool aligned = false;
@@ -460,12 +456,14 @@ private:
 		QuatT world = QuatT(IDENTITY);
 		Vec3 velocity = Vec3(ZERO);
 		float elapsed = 0.f;
+		bool guided = false; // Still inside the SMG grip, in receiver space.
 
 		void Update(float dt, bool active);
 	};
 	PistolRig m_pistolRig;
 	MagazineDrop m_pistolDrops[2];
 	MagazineDrop m_rifleDrop;
+	QuatT SmgEjectionPose(CWeapon& weapon, const QuatT& receiver, const QuatT& socket);
 	bool PreparePistolRig();
 	void UpdatePistolReload(const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
 	void PostProcessPistol(CWeapon& weapon, ISkeletonPose& live);
