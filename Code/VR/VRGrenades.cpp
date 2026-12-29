@@ -9,6 +9,7 @@
 #include "OffHand.h"
 #include "OpenXRRuntime.h"
 #include "Player.h"
+#include "Throw.h"
 #include "VRRenderer.h"
 #include "WeaponSystem.h"
 
@@ -321,7 +322,7 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 		return;
 	}
 
-	IFireMode* fireMode = offHand->GetFireMode(m_heldGrenadeMode);
+	auto* fireMode = static_cast<CThrow*>(offHand->GetFireMode(m_heldGrenadeMode));
 	const SAmmoParams* ammo = fireMode ? g_pGame->GetWeaponSystem()->GetAmmoParams(fireMode->GetAmmoType()) : nullptr;
 	if (!ammo || fireMode->OutOfAmmo())
 	{
@@ -331,7 +332,8 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 
 	const int aimSide = 1 - side;
 	const Vec3 aimShoulder = head + body * Vec3(aimSide == 0 ? -0.19f : 0.19f, -0.04f, -0.25f);
-	const bool showAim = m_grenadeAimAllowed && player->GetNanoSuit() && gXR->GetInput()->HasControllerPose(aimSide);
+	const CNanoSuit* suit = player->GetNanoSuit();
+	const bool showAim = m_grenadeAimAllowed && suit && gXR->GetInput()->HasControllerPose(aimSide);
 	const Vec3 aimPosition = showAim ? GetWorldControllerTransform(aimSide).GetTranslation() : aimShoulder;
 	if (showAim)
 		UpdateGrenadeAim(aimSide, aimPosition, aimShoulder, gaze);
@@ -385,7 +387,8 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 	if (SweepGrenade(grip, origin - grip, GetGrenadeRadius(*ammo), ownerPhysics, wallDistance))
 		origin = grip + (origin - grip).GetNormalizedSafe() * max(0.f, wallDistance - 0.01f);
 	hand.SetTranslation(origin);
-	const Vec3 velocity = GetThrowVelocity(handVelocity, ammo->speed, m_grenadeAimActive ? &m_grenadeAimDirection : nullptr);
+	const float maxThrowSpeed = ammo->speed * fireMode->GetGrenadeSpeedScale(suit);
+	const Vec3 velocity = GetThrowVelocity(handVelocity, maxThrowSpeed, m_grenadeAimActive ? &m_grenadeAimDirection : nullptr);
 
 	const bool timedGrenade = ammo->lifetime > 0.f;
 	const bool fuseExpired = m_grenadeArmed && timedGrenade && gameTime >= m_grenadeFuseEnd;
@@ -444,7 +447,7 @@ void VRManager::UpdateGrenadeGrip(CPlayer* player, const bool (&gripDown)[2], co
 		if (m_grenadeArmed && handVelocity.len2() >= sqr(0.48f))
 			m_lastGrenadeSwing = now;
 		const bool swinging = m_lastGrenadeSwing >= 0.0 && now - m_lastGrenadeSwing < 0.14;
-		const float previewSpeed = swinging ? velocity.GetLength() : ammo->speed;
+		const float previewSpeed = swinging ? velocity.GetLength() : maxThrowSpeed;
 		const Vec3 previewVelocity = m_grenadeAimDirection * previewSpeed;
 		float flightTime = timedGrenade ? ammo->lifetime : 4.f;
 		if (m_grenadeArmed && timedGrenade)

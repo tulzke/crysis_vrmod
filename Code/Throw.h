@@ -21,6 +21,7 @@ History:
 
 #include "Single.h"
 
+class CNanoSuit;
 
 class CThrow : public CSingle
 {
@@ -118,6 +119,7 @@ public:
 
 	void SetSpeedScale(float speedScale) { m_speed_scale = speedScale; }
 	void ThrowingGrenade(bool throwing) { m_usingGrenade = throwing; }
+	float GetGrenadeSpeedScale(const CNanoSuit* suit) const;
 	bool ThrowGrenadeFromVR(const Vec3& position, const Vec3& velocity, float remainingFuse);
 
 protected:

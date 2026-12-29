@@ -63,6 +63,8 @@ Squeeze that hand's trigger to light the fuse, then swing and release Grip. The 
 
 If your other hand was free when you picked up the grenade, extend that arm in the direction you're looking. The nanosuit draws an arc from your aiming hand along the direction of your arm. Turning your wrist has no effect on aim. The grenade still leaves your throwing hand, so its path is offset from the guide. A throw along the arc follows your aim at the speed of your swing. A sideways throw follows your throwing hand. The arc turns red when your aiming arm leaves the aiming zone. If the other hand was holding a weapon at pickup, the grenade follows your swing without an arc.
 
+In Maximum Strength mode, the same swing launches the grenade 50% faster, with or without the aiming hand. The arc updates when you switch modes.
+
 ## Handling C4
 Draw from the explosives slot and tap A/X in the slot to cycle to C4 if needed. Use your weapon hand's trigger to place C4. Away from the slot, press your weapon hand's A/X button to switch between the detonator and C4. With the detonator equipped, press trigger to detonate any placed C4.
 

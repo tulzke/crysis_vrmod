@@ -459,16 +459,18 @@ bool CThrow::ThrowGrenadeFromVR(const Vec3& position, const Vec3& velocity, floa
 	return true;
 }
 
+float CThrow::GetGrenadeSpeedScale(const CNanoSuit* suit) const
+{
+	return suit && suit->GetMode() == NANOMODE_STRENGTH ? m_throwparams.strenght_scale : 1.f;
+}
+
 void CThrow::ThrowGrenade()
 {
-	//Grenade speed scale is always one (for player)
 	if(CPlayer *pPlayer = static_cast<CPlayer*>(m_pWeapon->GetOwnerActor()))
 	{
 		if(pPlayer->IsPlayer())
 		{
-			m_speed_scale = 1.0f;
-			if(pPlayer->GetNanoSuit() && (pPlayer->GetNanoSuit()->GetMode()==NANOMODE_STRENGTH))
-				m_speed_scale = m_throwparams.strenght_scale;
+			m_speed_scale = GetGrenadeSpeedScale(pPlayer->GetNanoSuit());
 		}
 		else if(pPlayer->GetHealth()<=0 || pPlayer->GetGameObject()->GetAspectProfile(eEA_Physics)==eAP_Sleep)
 			return; //Do not throw grenade is player is death (AI "ghost grenades")
