@@ -6,6 +6,8 @@ struct VRMountedAim
 	Vec2 angle = Vec2(ZERO);
 	Vec2 velocity = Vec2(ZERO);
 	float bodyYaw = 0.f;
+	float handSensitivity = 1.f;
+	float followRate = 22.f;
 	float minYaw = 0.f, maxYaw = 0.f;
 	float minPitch = -gf_PI / 2, maxPitch = gf_PI / 2;
 	Vec3 gripStart = Vec3(ZERO);
@@ -33,7 +35,7 @@ struct VRMountedAim
 	{
 		// Moving the rear handles right turns the muzzle left. Measure from the
 		// original grip even beyond the stop, so the real hands must come back to it.
-		const Vec3 lever = leverStart + (center - gripStart);
+		const Vec3 lever = leverStart + (center - gripStart) * handSensitivity;
 		// Invert the two pivot rotations. The handles sit above the pitch axle.
 		// Stop a controller crossing the pivot from flipping the aim by 180 degrees.
 		const float back = max(0.01f, -lever.y);
@@ -67,12 +69,11 @@ struct VRMountedAim
 		target.y = clamp_tpl(target.y, minPitch, maxPitch);
 		// Exact critically damped response. Only hand motion has inertia. A snap
 		// turn moves gun and camera together without a smooth tail in the headset.
-		const float rate = 22.f;
-		const float decay = expf(-rate * dt);
+		const float decay = expf(-followRate * dt);
 		const Vec2 offset = angle - target;
-		const Vec2 slope = velocity + offset * rate;
+		const Vec2 slope = velocity + offset * followRate;
 		angle = target + (offset + slope * dt) * decay;
-		velocity = (velocity - slope * (rate * dt)) * decay;
+		velocity = (velocity - slope * (followRate * dt)) * decay;
 		if (minYaw < maxYaw && (angle.x < minYaw || angle.x > maxYaw))
 		{
 			angle.x = clamp_tpl(angle.x, minYaw, maxYaw);

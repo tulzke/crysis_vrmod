@@ -12,6 +12,7 @@
 namespace
 {
 	const char* const Handles[] = { "grip_left", "grip_right" };
+	constexpr float MaxLeadDegrees = 5.f;
 
 	float Yaw(const Vec3& forward)
 	{
@@ -33,29 +34,36 @@ namespace
 		return Vec2(Yaw(yaw.GetLocalTM(true).GetColumn1()), Pitch(pitch.GetLocalTM(true).GetColumn1()));
 	}
 
-	Matrix34 SwivelGun(const Matrix34& neutral, const Vec3& pivot, float pitch, float yaw)
+	void PositionGun(IEntity& gun, IVehiclePart& joint, const Matrix34& gunInJoint, const VRMountedAim* aim)
 	{
-		// The gun entity already inherits pitch. Swivel about the upright pin
-		// in the turret frame, keeping the weapon joint at its original position.
-		const Matrix33 elevation = Matrix33::CreateRotationX(pitch);
-		const Matrix33 swivel = elevation.GetTransposed() * Matrix33::CreateRotationZ(yaw) * elevation;
-		Matrix34 slot = neutral;
-		slot.SetRotation33(swivel * Matrix33(neutral));
-		slot.SetTranslation(pivot + swivel * (neutral.GetTranslation() - pivot));
-		return slot;
+		// MountAtEntity parents the gun directly to the vehicle. Keep the pin's
+		// position and apply both hand angles in the actual turret frame.
+		Matrix34 pin = joint.GetLocalTM(false);
+		if (aim)
+		{
+			const Vec2 hand = aim->RelativeAim();
+			const Matrix33 turret(joint.GetParent()->GetLocalTM(false));
+			pin.SetRotation33(turret * Matrix33::CreateRotationZ(hand.x) * Matrix33::CreateRotationX(hand.y));
+		}
+		const Matrix34 local = pin * gunInJoint;
+		if (!gun.GetLocalTM().IsEquivalent(local, 1e-5f))
+			gun.SetLocalTM(local);
 	}
 
-	void DriveTurret(IVehicle& vehicle, EntityId gunner, const Vec2& target, const Vec2& actual, float dt)
+	void DriveTurret(IVehicle& vehicle, EntityId gunner, const Vec2& target, const Vec2& actual, float dt, bool smoothJeepTurn)
 	{
 		// RotateTurret owns both world-space joints. Send the remaining error as
 		// relative input, bounded like a full stick in CVehicleClient::PreUpdate.
 		// Positive vehicle input turns right / down, opposite to mount angles.
-		const float yaw = RAD2DEG(SignedAngle(actual.x - target.x));
+		const float yawError = RAD2DEG(SignedAngle(actual.x - target.x));
 		const float pitch = RAD2DEG(actual.y - target.y);
 		const float maxYaw = 25.f * 30.f * dt;
 		const float maxPitch = 12.25f * 30.f * dt;
-		if (fabsf(yaw) > 0.01f)
-			vehicle.OnAction(eVAI_RotateYaw, eAAM_OnPress, clamp_tpl(yaw, -maxYaw, maxYaw), gunner);
+		// At the allowed lead the motor needs a full frame's worth of input,
+		// even on long frames. Keep the existing settling and snap response.
+		const float yawInput = smoothJeepTurn ? yawError * (maxYaw / MaxLeadDegrees) : yawError;
+		if (fabsf(yawError) > 0.01f)
+			vehicle.OnAction(eVAI_RotateYaw, eAAM_OnPress, clamp_tpl(yawInput, -maxYaw, maxYaw), gunner);
 		if (fabsf(pitch) > 0.01f)
 			vehicle.OnAction(eVAI_RotatePitch, eAAM_OnPress, clamp_tpl(pitch, -maxPitch, maxPitch), gunner);
 	}
@@ -94,6 +102,30 @@ CWeapon* VRManager::GetMountedGun(CPlayer* player, EntityId selecting) const
 	return !strcmp(name, "ShiTen") ? gun : nullptr;
 }
 
+float VRManager::MountedVehicleTurnSpeed() const
+{
+	const float speed = g_pGameCVars->vr_controller_yaw_speed;
+	// Both LTVs specify yawSpeed=75. At the default smooth-turn setting
+	// use the full traverse speed, retaining slower comfort settings.
+	return m_mountedGun.jeep ? 75.f * min(1.f, speed / 45.f) : speed;
+}
+
+void VRManager::SyncMountedGunPose() const
+{
+	const auto& mount = m_mountedGun;
+	if (!mount.jeep)
+		return;
+
+	CPlayer* player = GetLocalPlayer();
+	IVehicle* vehicle = player ? player->GetLinkedVehicle() : nullptr;
+	if (!vehicle || vehicle->GetEntityId() != mount.jeep)
+		return;
+	CWeapon* gun = GetMountedGun(player);
+	if (!gun || gun->GetEntityId() != mount.weapon)
+		return;
+	PositionGun(*gun->GetEntity(), *vehicle->GetWeaponParentPart(mount.weapon), mount.gunInJoint, &mount.aim);
+}
+
 void VRManager::ResetMountedGun(bool keepView)
 {
 	if (!m_mountedGun.weapon)
@@ -102,11 +134,15 @@ void VRManager::ResetMountedGun(bool keepView)
 		m_mountedGun.held[0] = m_mountedGun.held[1] = false;
 	else
 	{
-		if (m_mountedGun.independentYaw)
+		if (m_mountedGun.jeep)
 		{
 			IEntity* gun = gEnv->pEntitySystem->GetEntity(m_mountedGun.weapon);
-			if (gun && gun->IsSlotValid(CItem::eIGS_FirstPerson))
-				gun->SetSlotLocalTM(CItem::eIGS_FirstPerson, m_mountedGun.neutralSlot);
+			IVehicle* vehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(m_mountedGun.jeep);
+			if (gun && vehicle && gun->GetParent() == vehicle->GetEntity())
+			{
+				if (IVehiclePart* joint = vehicle->GetWeaponParentPart(m_mountedGun.weapon))
+					PositionGun(*gun, *joint, m_mountedGun.gunInJoint, nullptr);
+			}
 		}
 		m_mountedGun = MountedGun{};
 		SAFE_HUD_FUNC(UpdateCrosshairVisibility());
@@ -152,11 +188,14 @@ void VRManager::UpdateMountedGun(CPlayer& player, CWeapon& gun, const bool (&dow
 			yaw->GetRotationLimits(2, aim.minYaw, aim.maxYaw);
 			pitch->GetRotationLimits(0, aim.minPitch, aim.maxPitch);
 			const char* vehicleClass = vehicle->GetEntity()->GetClass()->GetName();
-			mount.independentYaw = !strcmp(vehicleClass, "Asian_ltv") || !strcmp(vehicleClass, "US_ltv");
-			if (mount.independentYaw)
+			if (!strcmp(vehicleClass, "Asian_ltv") || !strcmp(vehicleClass, "US_ltv"))
 			{
-				mount.neutralSlot = gun.GetEntity()->GetSlotLocalTM(CItem::eIGS_FirstPerson, false);
-				mount.pivot = gun.GetSlotHelperPos(CItem::eIGS_FirstPerson, "weapon", false);
+				mount.jeep = vehicle->GetEntityId();
+				mount.gunInJoint = pitch->GetLocalTM(false).GetInvertedFast() * gun.GetEntity()->GetLocalTM();
+				// The handles are only 12 cm behind the pin (46 cm on the tripod).
+				// Scale displacement from the grip, keeping the real pivot and stops.
+				aim.handSensitivity = 0.6f;
+				aim.followRate = 19.f;
 			}
 		}
 		else
@@ -176,21 +215,23 @@ void VRManager::UpdateMountedGun(CPlayer& player, CWeapon& gun, const bool (&dow
 		aim.bodyYaw = aim.angle.x;
 		const Vec3 handles = (gun.GetSlotHelperPos(CItem::eIGS_FirstPerson, Handles[0], false)
 			+ gun.GetSlotHelperPos(CItem::eIGS_FirstPerson, Handles[1], false)) * 0.5f;
-		aim.handles = Vec3(0.f, handles.y - mount.pivot.y, handles.z - mount.pivot.z);
+		const Vec3 lever = mount.gunInJoint.TransformPoint(handles);
+		aim.handles = Vec3(0.f, lever.y, lever.z);
 		// A neutral pair of hands is 40 cm forward and 20 cm below eye level.
 		// Never attach the eyes to the firing animation's camera_helper.
-		mount.eyeOffset = handles + Vec3(0.f, -0.40f, 0.20f);
+		mount.eyeOffset = lever + Vec3(0.f, -0.40f, 0.20f);
 		if (pitch)
 			mount.eyeOffset += pitch->GetLocalBaseTM().GetTranslation();
 		SAFE_HUD_FUNC(UpdateCrosshairVisibility());
 	}
 
-	if (vehicle && turn != 0.f && !g_pGameCVars->vr_turn_mode)
+	const bool smoothVehicleTurn = vehicle && turn != 0.f && !g_pGameCVars->vr_turn_mode;
+	if (smoothVehicleTurn)
 	{
 		// A smooth stick can outrun the motor. Limit new input in that direction
 		// without pulling the headset back or cutting a snap turn short.
-		const float lead = DEG2RAD(5.f);
-		const float lag = SignedAngle((mount.independentYaw ? aim.bodyYaw : aim.angle.x) - actual.x);
+		const float lead = DEG2RAD(MaxLeadDegrees);
+		const float lag = SignedAngle((mount.jeep ? aim.bodyYaw : aim.angle.x) - actual.x);
 		turn = clamp_tpl(turn, min(0.f, -lead - lag), max(0.f, lead - lag));
 	}
 	aim.Turn(turn);
@@ -252,14 +293,12 @@ void VRManager::UpdateMountedGun(CPlayer& player, CWeapon& gun, const bool (&dow
 
 	if (vehicle)
 	{
-		Vec2 target = aim.angle;
-		if (mount.independentYaw)
-		{
-			target.x = aim.bodyYaw;
-			gun.GetEntity()->SetSlotLocalTM(CItem::eIGS_FirstPerson,
-				SwivelGun(mount.neutralSlot, mount.pivot, actual.y, aim.RelativeAim().x));
-		}
+		// Only the stick drives the jeep motor. Follow already supplies all
+		// hand inertia, including elevation, just as on the stationary gun.
+		const Vec2 target = mount.jeep ? Vec2(aim.bodyYaw, actual.y) : aim.angle;
+		if (mount.jeep)
+			PositionGun(*gun.GetEntity(), *pitch, mount.gunInJoint, &aim);
 		if (dt > 0.f)
-			DriveTurret(*vehicle, player.GetEntityId(), target, actual, dt);
+			DriveTurret(*vehicle, player.GetEntityId(), target, actual, dt, mount.jeep && smoothVehicleTurn);
 	}
 }

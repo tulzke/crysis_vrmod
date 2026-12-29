@@ -807,7 +807,7 @@ void OpenXRInput::UpdateMountedActions(CPlayer& player, CWeapon& gun)
 	else if (fabsf(yaw) >= g_pGameCVars->vr_controller_stick_zone_cutoff)
 	{
 		const float dt = min(0.1f, gEnv->pTimer->GetFrameTime());
-		turn = vehicle ? -yaw * DEG2RAD(g_pGameCVars->vr_controller_yaw_speed) * dt
+		turn = vehicle ? -yaw * DEG2RAD(gVR->MountedVehicleTurnSpeed()) * dt
 			: CPlayerInput::SmoothTurnYaw(yaw, dt);
 	}
 

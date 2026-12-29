@@ -189,7 +189,7 @@ protected:
 	void UpdateFPLaser(float frameTime,CItem* parent);
 	void UpdateTPLaser(float frameTime,CItem* parent);
 
-	void AdjustLaserFPDirection(CItem* parent, Vec3 &dir, Vec3 &pos);
+	bool GetFPLaserRay(CItem& parent, Ray& laser);
 
 	void UpdateAILightAndLaser(const Vec3& pos, const Vec3& dir, float lightRange, float fov, float laserRange);
 

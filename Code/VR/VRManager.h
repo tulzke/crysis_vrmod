@@ -104,6 +104,8 @@ public:
 	EntityId MountedGunId() const { return m_mountedGun.weapon; }
 	bool HasMountedGrip(int side) const { return m_mountedGun.held[side]; }
 	void ResetMountedGun(bool keepView);
+	void SyncMountedGunPose() const;
+	float MountedVehicleTurnSpeed() const;
 	void UpdateMountedGun(CPlayer& player, CWeapon& gun, const bool (&down)[2],
 		const bool (&pressed)[2], bool stabilize, float turn);
 	Ang3 MountedGunRotation(CPlayer& player) const;
@@ -230,9 +232,8 @@ private:
 		Matrix34 view = Matrix34(IDENTITY);
 		Vec3 eyeOffset = Vec3(ZERO);
 		float mountYaw = 0.f;
-		bool independentYaw = false;
-		Matrix34 neutralSlot = Matrix34(IDENTITY);
-		Vec3 pivot = Vec3(ZERO);
+		EntityId jeep = 0;
+		Matrix34 gunInJoint = Matrix34(IDENTITY);
 	};
 	MountedGun m_mountedGun;
 	int StabilizeGrip(const QuatT& grip, int support, bool pressed);

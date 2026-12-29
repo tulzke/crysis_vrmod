@@ -229,6 +229,8 @@ void VRManager::AwaitFrame()
 		return;
 
 	gXR->AwaitFrame();
+	// Vehicle updates can reattach the weapon after input. Refresh once for both eyes.
+	SyncMountedGunPose();
 	const bool active = gVRRenderer->AreBinocularsActive() && gXR->ArePosesValid();
 	if (active && gVRRenderer->GetRenderMode() == RM_BINOCULARS)
 		UpdateBinocularProjection();

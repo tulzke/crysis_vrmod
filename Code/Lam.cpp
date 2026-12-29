@@ -162,15 +162,14 @@ void CLam::ActivateLaser(bool activate, bool aiRequest /* = false */)
 	else
 	{
     bool tp = pOwnerActor->IsThirdPerson();
-		if(!tp && ok)
+		if (ok)
 		{
 			SAccessoryParams *params = pParent->GetAccessoryParams(GetEntity()->GetClass()->GetName());
-			if (!params)
+			if (!params && !tp)
 				return;
 
-			m_laserHelperFP.clear();
-			m_laserHelperFP = params->attach_helper.c_str();
-			m_laserHelperFP.replace("_LAM","");
+			// Keep the attachment name for the live pose, including a later switch to FP.
+			m_laserHelperFP = params ? params->attach_helper.c_str() : "";
 		}
     AttachLAMLaser(true, tp?eIGS_ThirdPerson:eIGS_FirstPerson);      
 		if (!tp && pParent && gVR->UsesIndependentPistolGrip(*pParent)
@@ -820,27 +819,31 @@ void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 	if (!dot && !m_lightActivated)
 		return;
 
-	Vec3 lamPos, dir;
-	if (m_laserActivated)
-		AdjustLaserFPDirection(parent, dir, lamPos);
+	Ray muzzle, laser;
+	CWeapon* weapon = m_laserActivated ? static_cast<CWeapon*>(parent->GetIWeapon()) : nullptr;
+	if (weapon)
+		weapon->GetMuzzleOriginAndDirection(muzzle.origin, muzzle.direction);
 	else
 	{
-		lamPos = parent->GetSlotHelperPos(eIGS_FirstPerson, m_laserHelperFP.c_str(), true);
-		dir = parent->GetSlotHelperRotation(eIGS_FirstPerson, m_laserHelperFP.c_str(), true).GetColumn1();
+		muzzle.origin = parent->GetSlotHelperPos(eIGS_FirstPerson, m_laserHelperFP.c_str(), true);
+		muzzle.direction = parent->GetSlotHelperRotation(eIGS_FirstPerson, m_laserHelperFP.c_str(), true).GetColumn1();
 	}
 
 	ray_hit hit;
+	Vec3 hitDir;
 	const float range = m_lamparams.laser_range[eIGS_FirstPerson];
-	const bool hasHit = range > 0.f && dir.NormalizeSafe() > 0.f && LaserSight::Trace(*parent, lamPos, dir * range, hit);
+	const bool hasLaser = weapon && GetFPLaserRay(*parent, laser);
+	const bool hasHit = LaserSight::Trace(*parent, muzzle, hasLaser ? &laser : nullptr, range, hit, hitDir);
 	if (dot)
 	{
-		LaserSight::UpdateDot(*parent, *dot, m_dotEffectSlot, hasHit ? &hit : nullptr, dir);
+		LaserSight::UpdateDot(*parent, *dot, m_dotEffectSlot, hasHit ? &hit : nullptr, hitDir);
 		static bool loggedPistolHit = false;
 		if (!loggedPistolHit && hasHit && parent->GetEntity()->GetClass() == CItem::sSOCOMClass)
 		{
 			loggedPistolHit = true;
-			CryLogAlways("[VR laser] SOCOM first hit %.2f m, slot %d, emitter %d", hit.dist,
-				m_dotEffectSlot, dot->GetParticleEmitter(m_dotEffectSlot) != nullptr);
+			CryLogAlways("[VR laser] SOCOM first hit %.2f m, slot %d, emitter %d, convergence=2-5m source=%s mount=%s",
+				hit.dist, m_dotEffectSlot, dot->GetParticleEmitter(m_dotEffectSlot) != nullptr,
+				hasLaser ? "LAM" : "muzzle-fallback", m_laserHelperFP.c_str());
 		}
 	}
 
@@ -851,52 +854,34 @@ void CLam::UpdateFPLaser(float frameTime, CItem* parent)
 	const float lightDistance = hasHit ? min(hit.dist, 10.f) : 3.f;
 	const float lightAIRange = m_lightActivated ? min(lightDistance, m_lamparams.light_range[eIGS_FirstPerson] * 1.5f) : 0.f;
 	const float laserAIRange = m_laserActivated && hasHit ? hit.dist : 0.f;
-	UpdateAILightAndLaser(lamPos, dir, lightAIRange, m_lamparams.light_fov[eIGS_FirstPerson], laserAIRange);
+	UpdateAILightAndLaser(muzzle.origin, muzzle.direction, lightAIRange, m_lamparams.light_fov[eIGS_FirstPerson], laserAIRange);
 }
 
 //------------------------------------------------------------------
-void CLam::AdjustLaserFPDirection(CItem* parent, Vec3 &dir, Vec3 &pos)
+bool CLam::GetFPLaserRay(CItem& parent, Ray& laser)
 {
-	if (parent->GetOwnerActor()->IsPlayer())
+	IEntity* entity = parent.GetEntity();
+	ICharacterInstance* fp = entity->GetCharacter(eIGS_FirstPerson);
+	IAttachmentManager* attachments = fp ? fp->GetIAttachmentManager() : nullptr;
+	IAttachment* attachment = attachments ? attachments->GetInterfaceByName(m_laserHelperFP.c_str()) : nullptr;
+	ISkeletonPose* pose = fp ? fp->GetISkeletonPose() : nullptr;
+	if (!attachment || !pose || attachment->GetBoneID() >= pose->GetJointCount())
+		return false;
+
+	const Matrix34 mount = entity->GetSlotWorldTM(eIGS_FirstPerson)
+		* Matrix34(pose->GetAbsJointByID(attachment->GetBoneID()) * attachment->GetAttRelativeDefault());
+	// Centres and axes of the laser_beam quads in the two first-person CGFs.
+	if (m_lamparams.isLamRifle)
 	{
-		if (CWeapon* weapon = static_cast<CWeapon*>(parent->GetIWeapon()))
-		{
-			weapon->GetMuzzleOriginAndDirection(pos, dir);
-			return;
-		}
+		laser.origin = mount.TransformPoint(Vec3(-0.062483f, 0.013793f, -0.007398f));
+		laser.direction = mount.TransformVector(Vec3(-0.999981f, -0.006082f, 0.000315f));
 	}
-	
-	pos = parent->GetSlotHelperPos(eIGS_FirstPerson,m_laserHelperFP.c_str(),true);
-	Quat   lamRot = Quat(parent->GetSlotHelperRotation(eIGS_FirstPerson,m_laserHelperFP.c_str(),true));
-	dir = -lamRot.GetColumn0();
-
-	if(!m_lamparams.isLamRifle)
-		dir = lamRot.GetColumn1();
-
-	CActor *pActor = parent->GetOwnerActor();
-	IMovementController * pMC = pActor ? pActor->GetMovementController() : NULL;
-	if (pMC)
-	{ 
-		SMovementState info;
-		pMC->GetMovementState(info);
-
-
-		CWeapon* pWep = static_cast<CWeapon*>(parent->GetIWeapon());
-		if(pWep && (pWep->IsReloading() || (!pActor->CanFire() && !pWep->IsZoomed())))
-			return;
-
-		if(dir.Dot(info.fireDirection)<0.985f)
-			return;
-	
-		const CCamera& camera = gVRRenderer->GetCurrentViewCamera();
-		pos = camera.GetPosition();
-		dir = camera.GetMatrix().GetColumn1();
-
-		pos = info.weaponPosition;
-		dir = info.fireDirection;
-
-		dir.Normalize();
+	else
+	{
+		laser.origin = mount.TransformPoint(Vec3(0.000199f, 0.049454f, -0.050575f));
+		laser.direction = mount.GetColumn1();
 	}
+	return true;
 }
 
 //-------------------------------------------------------------------

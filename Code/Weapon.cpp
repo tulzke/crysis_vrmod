@@ -899,6 +899,10 @@ void CWeapon::Update( SEntityUpdateContext& ctx, int update)
 	if (m_frozen || IsDestroyed())
 		return;
 
+	// Reapply the gunner's pose before a burst samples the muzzle or the arms update.
+	if (gVR->MountedGunId() == GetEntityId() && (update == eIUS_FireMode || update == eIUS_General))
+		gVR->SyncMountedGunPose();
+
 	switch (update)
 	{
 	case eIUS_FireMode:

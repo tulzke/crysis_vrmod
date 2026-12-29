@@ -362,11 +362,22 @@ void CRocketLauncher::UpdateDotEffect(float frameTime)
 	if (m_dotEffectSlot < 0)
 		return;
 
-	Vec3 origin, dir;
-	GetMuzzleOriginAndDirection(origin, dir);
+	Ray muzzle, laser;
+	GetMuzzleOriginAndDirection(muzzle.origin, muzzle.direction);
+	ICharacterInstance* fp = GetEntity()->GetCharacter(eIGS_FirstPerson);
+	ISkeletonPose* pose = fp ? fp->GetISkeletonPose() : nullptr;
+	const int scope = pose ? pose->GetJointIDByName("scope") : -1;
+	if (scope >= 0)
+	{
+		// The LAW beam in law_fp.chr is skinned to the moving scope joint.
+		const Matrix34 mount = GetEntity()->GetSlotWorldTM(eIGS_FirstPerson) * Matrix34(pose->GetAbsJointByID(scope));
+		laser.origin = mount.TransformPoint(Vec3(0.048411f, -0.046682f, 0.026464f));
+		laser.direction = mount.GetColumn0();
+	}
 	ray_hit hit;
-	const bool hasHit = dir.NormalizeSafe() > 0.f && LaserSight::Trace(*this, origin, dir * RL_LASER_RANGE, hit);
-	LaserSight::UpdateDot(*this, *GetEntity(), m_dotEffectSlot, hasHit ? &hit : nullptr, dir);
+	Vec3 hitDir;
+	const bool hasHit = LaserSight::Trace(*this, muzzle, scope >= 0 ? &laser : nullptr, RL_LASER_RANGE, hit, hitDir);
+	LaserSight::UpdateDot(*this, *GetEntity(), m_dotEffectSlot, hasHit ? &hit : nullptr, hitDir);
 }
 
 //----------------------------------------------------
