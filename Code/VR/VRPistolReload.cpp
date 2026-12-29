@@ -20,7 +20,6 @@ namespace
 	constexpr float stop = 0.04273f;
 	constexpr float slideRestX = -0.03032f;
 	constexpr float springSeconds = 4.f / 30.f;
-	constexpr float dropSeconds = 0.45f;
 	// Both chamber states use the "full" FMOD events. The "empt" names
 	// from the older animation entries are not registered in weapons.fev.
 	constexpr const char* ejectSound = "Sounds/weapons:socom:socom_reld_full_02_clipout";
@@ -174,15 +173,8 @@ void VRManager::UpdatePistolReload(const bool (&down)[2], const bool (&pressed)[
 	rig.displayWeapon = 0;
 	const float dt = min(0.05f, gEnv->pTimer->GetFrameTime());
 	for (auto& drop : m_pistolDrops)
-	{
-		if (!drop.weapon)
-			continue;
-		drop.elapsed += dt;
-		drop.velocity.z -= 9.81f * dt;
-		drop.world.t += drop.velocity * dt;
-		if (drop.elapsed >= dropSeconds || GetPistolHand(drop.weapon) < 0)
-			drop = PistolDrop{};
-	}
+		if (drop.weapon)
+			drop.Update(dt, GetPistolHand(drop.weapon) >= 0);
 
 	CWeapon* left = GetHeldPistol(0);
 	CWeapon* right = GetHeldPistol(1);

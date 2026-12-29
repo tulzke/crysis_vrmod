@@ -1819,7 +1819,9 @@ bool CWeapon::UsesVRManualReload(const IFireMode* mode) const
 		return mode == GetFireMode("Single") || mode == GetFireMode("Burst");
 	if (strcmp(weapon, "Shotgun") == 0)
 		return mode == GetFireMode("Shotgun") || mode == GetFireMode("Narrow");
-	return (strcmp(weapon, "SCAR") == 0 || strcmp(weapon, "FY71") == 0)
+	if (strcmp(weapon, "DSG1") == 0)
+		return mode == GetFireMode("Single");
+	return (strcmp(weapon, "SCAR") == 0 || strcmp(weapon, "FY71") == 0 || strcmp(weapon, "SMG") == 0)
 		&& (mode == GetFireMode("Single") || mode == GetFireMode("Rapid"));
 }
 

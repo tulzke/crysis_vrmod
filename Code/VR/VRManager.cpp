@@ -113,6 +113,7 @@ void VRManager::Shutdown()
 		rig = ReloadRig{};
 	m_shotgunRig = ShotgunRig{};
 	m_pistolRig = PistolRig{};
+	m_rifleDrop = MagazineDrop{};
 	m_shotgunGrip = ShotgunGrip{};
 	m_manualReload = ReloadInteraction{};
 	m_weaponMenu = WeaponMenu{};
@@ -694,11 +695,14 @@ namespace
 		if (!pose)
 			return target;
 
-		// The SOCOM magazine is part of the skinned mesh, including on the left rig.
-		if (weapon.GetEntity()->GetClass() == CItem::sSOCOMClass)
+		// These magazines are skinned to the FP model, including both SOCOM rigs.
+		const auto type = weapon.GetEntity()->GetClass();
+		const bool smg = strcmp(type->GetName(), "SMG") == 0;
+		const bool dsg = strcmp(type->GetName(), "DSG1") == 0;
+		if (type == CItem::sSOCOMClass || smg || dsg)
 		{
-			const int bottom = pose->GetJointIDByName("Magazine_Base");
-			const int top = pose->GetJointIDByName("Magazine_Top");
+			const int bottom = pose->GetJointIDByName(smg ? "mag_01" : dsg ? "magazine_term" : "Magazine_Base");
+			const int top = pose->GetJointIDByName(smg ? "mag" : dsg ? "magazine" : "Magazine_Top");
 			if (bottom >= 0 && top >= 0)
 			{
 				const Lineseg axis(pose->GetAbsJointByID(bottom).t, pose->GetAbsJointByID(top).t);
@@ -2169,7 +2173,7 @@ void VRManager::StowPistol(CPlayer* player, int side)
 	CWeapon* weapon = player && itemId ? player->GetWeapon(itemId) : nullptr;
 	if (weapon && weapon->GetOwnerId() != player->GetEntityId())
 		weapon = nullptr;
-	m_pistolDrops[side] = PistolDrop{};
+	m_pistolDrops[side] = MagazineDrop{};
 	if (itemId && m_manualReload.weapon == itemId)
 		CancelManualReload();
 	m_weaponEquipment.Unequip(side, weapon);

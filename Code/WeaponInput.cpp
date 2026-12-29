@@ -275,8 +275,14 @@ bool CWeapon::OnActionAttack2(EntityId actorId, const ActionId& actionId, int ac
 //---------------------------------------------------------
 bool CWeapon::OnActionReload(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
-	if (gVR->UsesIndependentPistolGrip(*this) || UsesVRManualReload())
+	if (gVR->UsesIndependentPistolGrip(*this))
 		return true;
+	if (UsesVRManualReload())
+	{
+		if (activationMode == eAAM_OnPress && !IsBusy() && !IsModifying() && !IsReloading())
+			gVR->EjectSmgMagazine(*this);
+		return true;
+	}
 
 	if(activationMode=eAAM_OnPress)
 	{

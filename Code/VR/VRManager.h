@@ -153,6 +153,7 @@ public:
 		const bool (&valid)[2]);
 	void CancelManualReload();
 	void EjectPistolMagazine(CWeapon& weapon);
+	void EjectSmgMagazine(CWeapon& weapon);
 	bool ReleasePistolSlide(CWeapon& weapon);
 	bool IsPistolSlideHeld(EntityId id) const { return m_manualReload.weapon == id && IsVRBoltHeld(); }
 	bool IsReloadingByHand(EntityId id) const { return m_manualReload.weapon == id && m_manualReload.side >= 0; }
@@ -377,6 +378,7 @@ private:
 		_smart_ptr<ICharacterInstance> boltPose;
 		QuatT magazineToWrist[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
 		Vec3 magazineGrip = Vec3(ZERO);
+		QuatT magazineSocket = QuatT(IDENTITY);
 		QuatT handle = QuatT(IDENTITY);
 		QuatT boltToWrist[2] = { QuatT(IDENTITY), QuatT(IDENTITY) };
 		Vec3 boltAxis = Vec3(0, -1, 0);
@@ -423,7 +425,7 @@ private:
 		float boltProgress = 0.f;
 		float boltSoundExtreme = 0.f;
 		bool boltSoundBack = false;
-		float boltFold = 0.f;
+		float boltPoseProgress = 0.f;
 		BoltGrip boltGrip = BoltGrip::Stock;
 		bool mirrorBolt = false;
 		Vec3 fistContact = Vec3(ZERO);
@@ -439,7 +441,7 @@ private:
 				|| gesture == ReloadGesture::Seating;
 		}
 	};
-	ReloadRig m_reloadRigs[2];
+	ReloadRig m_reloadRigs[4];
 	struct PistolRig
 	{
 		_smart_ptr<ICharacterInstance> magazinePose, slidePose;
@@ -452,15 +454,18 @@ private:
 		QuatT magazineWorld = QuatT(IDENTITY);
 		EntityId displayWeapon = 0;
 	};
-	struct PistolDrop
+	struct MagazineDrop
 	{
 		EntityId weapon = 0;
 		QuatT world = QuatT(IDENTITY);
 		Vec3 velocity = Vec3(ZERO);
 		float elapsed = 0.f;
+
+		void Update(float dt, bool active);
 	};
 	PistolRig m_pistolRig;
-	PistolDrop m_pistolDrops[2];
+	MagazineDrop m_pistolDrops[2];
+	MagazineDrop m_rifleDrop;
 	bool PreparePistolRig();
 	void UpdatePistolReload(const bool (&down)[2], const bool (&pressed)[2], const bool (&valid)[2]);
 	void PostProcessPistol(CWeapon& weapon, ISkeletonPose& live);

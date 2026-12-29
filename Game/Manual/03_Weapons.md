@@ -1,11 +1,20 @@
 # Weapon handling
 
 Weapons move with your weapon hand. This is the right hand by default, but you can change it to the left hand in the VR settings menu.
-Press the trigger of your weapon hand to shoot. A short press of the A/X button triggers reload while a long press of the same button will cycle through the available firing modes. You can use this to switch between single and auto fire for rifles, for instance.
+Press the trigger of your weapon hand to shoot. Hold A/X to cycle through the available firing modes. For weapons with automatic reloading, tap A/X to reload.
 
 In the campaign, squeeze and hold Grip near your hip with either hand to draw a pistol. If you have two, you can draw one with each hand in either order. Release Grip to stow a pistol held in one hand. Each hand's trigger fires its own pistol, and A/X reloads it. The HUD shows the total rounds loaded in the pistols you are holding and your shared reserve.
 
 *Note*: some weapons hide their arms in left-handed mode because their models are right-handed. The SOCOM supports either hand.
+
+## Changing magazines in the campaign
+
+- **SMG** — Tap A/X with your weapon hand away from a weapon slot to eject the magazine.
+- **DSG1, SCAR and FY71** — Hold the trigger on your free hand near the magazine and pull it down. You can also rock the FY71 magazine forward. Release the trigger to drop the magazine.
+
+Hold the trigger near the magazine pouch just above and to the left of the grenade. Bring the fresh magazine up into the weapon until it clicks into place.
+
+If the chamber is empty, hold the trigger near the charging handle, pull it all the way back and release. On the SMG, reach over the top of the gun. On the DSG1, reach for the handle on the right. A round already in the chamber stays there when you change magazines.
 
 ## Using cover
 
